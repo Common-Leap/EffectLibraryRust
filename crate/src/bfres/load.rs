@@ -8,6 +8,8 @@ pub struct LoadCtx<'a> {
     pub reader: BinReader<'a>,
     pub buffer_offset: i64,
     pub version_major: u32,
+    /// First word of the inline buffer-info block, captured so the writer can echo it back.
+    pub buffer_info_unk: Option<u32>,
 }
 
 impl<'a> LoadCtx<'a> {
@@ -16,6 +18,7 @@ impl<'a> LoadCtx<'a> {
             reader: BinReader::new(data),
             buffer_offset: 0,
             version_major: 0,
+            buffer_info_unk: None,
         }
     }
 
@@ -174,7 +177,7 @@ impl<'a> LoadCtx<'a> {
         let byte_order = self.reader.read_u16()?;
         let alignment = self.reader.read_u8()?;
         let target_address_size = self.reader.read_u8()?;
-        let _offset_to_file_name = self.reader.read_u32()?;
+        let offset_to_file_name = self.reader.read_u32()?;
         let flag = self.reader.read_u16()?;
         let block_offset = self.reader.read_u16()?;
         let _relocation_table_offset = self.reader.read_u32()?;
@@ -185,6 +188,8 @@ impl<'a> LoadCtx<'a> {
             flag,
             block_offset,
             target_address_size,
+            file_name_offset_field: offset_to_file_name,
+            has_file_name_offset_field: true,
             ..Default::default()
         };
         let _ = byte_order;
@@ -207,6 +212,10 @@ impl<'a> LoadCtx<'a> {
         self.reader.read_switch_offset()?; // memory pool offset
         let buffer_info_offset = self.reader.read_switch_offset()?;
         self.load_buffer_info_at(buffer_info_offset)?;
+        if let Some(unk) = self.buffer_info_unk {
+            file.buffer_info_unk = unk;
+            file.has_buffer_info_unk = true;
+        }
 
         let _external_values = self.reader.read_switch_offset()?;
         let _external_dict = self.reader.read_switch_offset()?;
@@ -225,9 +234,7 @@ impl<'a> LoadCtx<'a> {
             let unk1 = self.reader.read_u16()?;
             let unk2 = self.reader.read_u16()?;
             if unk1 != 0 || unk2 != 0 {
-                return Err(BfresError::InvalidData(
-                    "unexpected unk sections".into(),
-                ));
+                return Err(BfresError::InvalidData("unexpected unk sections".into()));
             }
         }
 
@@ -309,7 +316,7 @@ impl<'a> LoadCtx<'a> {
         let byte_order = self.reader.read_u16()?;
         let alignment = self.reader.read_u8()?;
         let target_address_size = self.reader.read_u8()?;
-        let _offset_to_file_name = self.reader.read_u32()?;
+        let offset_to_file_name = self.reader.read_u32()?;
         let flag = self.reader.read_u16()?;
         let block_offset = self.reader.read_u16()?;
         let _relocation_table_offset = self.reader.read_u32()?;
@@ -320,6 +327,8 @@ impl<'a> LoadCtx<'a> {
             flag,
             block_offset,
             target_address_size,
+            file_name_offset_field: offset_to_file_name,
+            has_file_name_offset_field: true,
             ..Default::default()
         };
         let _ = byte_order;
@@ -342,6 +351,10 @@ impl<'a> LoadCtx<'a> {
         self.reader.read_switch_offset()?;
         let buffer_info_offset = self.reader.read_switch_offset()?;
         self.load_buffer_info_at(buffer_info_offset)?;
+        if let Some(unk) = self.buffer_info_unk {
+            file.buffer_info_unk = unk;
+            file.has_buffer_info_unk = true;
+        }
 
         let _external_values = self.reader.read_switch_offset()?;
         let _external_dict = self.reader.read_switch_offset()?;
@@ -360,16 +373,18 @@ impl<'a> LoadCtx<'a> {
         Ok((file, model_dict_offset, model_offset, export_resume))
     }
 
-    fn finish_export_file(&mut self, file: &mut ResFileData, export_resume: usize) -> BfresResult<()> {
+    fn finish_export_file(
+        &mut self,
+        file: &mut ResFileData,
+        export_resume: usize,
+    ) -> BfresResult<()> {
         self.reader.seek(export_resume)?;
 
         if file.version_major >= 9 {
             let unk1 = self.reader.read_u16()?;
             let unk2 = self.reader.read_u16()?;
             if unk1 != 0 || unk2 != 0 {
-                return Err(BfresError::InvalidData(
-                    "unexpected unk sections".into(),
-                ));
+                return Err(BfresError::InvalidData("unexpected unk sections".into()));
             }
         }
 
@@ -412,7 +427,7 @@ impl<'a> LoadCtx<'a> {
         }
         let resume = self.reader.pos;
         self.reader.seek(offset as usize)?;
-        let _unk = self.reader.read_u32()?;
+        self.buffer_info_unk = Some(self.reader.read_u32()?);
         let _size = self.reader.read_u32()?;
         self.buffer_offset = self.reader.read_i64()?;
         self.reader.read_bytes(16)?;
@@ -468,7 +483,11 @@ impl<'a> LoadCtx<'a> {
         let material_dict_offset = if self.version_major == 9 {
             let off = self.reader.read_switch_offset()?;
             let dict = self.reader.read_switch_offset()?;
-            if dict == 0 { off } else { dict }
+            if dict == 0 {
+                off
+            } else {
+                dict
+            }
         } else {
             self.reader.read_switch_offset()?
         };
@@ -534,9 +553,8 @@ impl<'a> LoadCtx<'a> {
         }
         let bone_dict_offset = self.reader.read_switch_offset()?;
         let bone_array_offset = self.reader.read_switch_offset()?;
-        skl.bones = self.load_dict_values(bone_dict_offset, bone_array_offset, |ctx| {
-            ctx.load_bone()
-        })?;
+        skl.bones =
+            self.load_dict_values(bone_dict_offset, bone_array_offset, |ctx| ctx.load_bone())?;
         let matrix_offset = self.reader.read_switch_offset()?;
         let inverse_offset = self.reader.read_switch_offset()?;
         self.reader.read_i64()?;
@@ -711,11 +729,7 @@ impl<'a> LoadCtx<'a> {
                 .collect::<BfresResult<Vec<_>>>()?;
         }
         if bounding_offset != 0 {
-            let bounding_count = shape
-                .meshes
-                .iter()
-                .map(|m| m.sub_meshes.len() + 1)
-                .sum();
+            let bounding_count = shape.meshes.iter().map(|m| m.sub_meshes.len() + 1).sum();
             self.reader.seek(bounding_offset as usize)?;
             shape.sub_mesh_boundings = self.read_boundings(bounding_count)?;
         }
@@ -727,7 +741,7 @@ impl<'a> LoadCtx<'a> {
     fn load_mesh(&mut self) -> BfresResult<Mesh> {
         let sub_mesh_offset = self.reader.read_switch_offset()?;
         self.reader.read_switch_offset()?; // memory pool
-        self.reader.read_switch_offset()?; // buffer unk
+        let buffer_unk_offset = self.reader.read_switch_offset()?;
         let buffer_size_offset = self.reader.read_switch_offset()?;
         let buffer_size = self.load_buffer_size_at(buffer_size_offset)?;
         let face_buffer_offset = self.reader.read_u32()?;
@@ -753,7 +767,14 @@ impl<'a> LoadCtx<'a> {
         let index_data = self.reader.read_bytes(buffer_size.size as usize)?;
         self.reader.seek(resume)?;
 
+        let buffer_unk_data = if buffer_unk_offset != 0 {
+            self.load_bytes_at(buffer_unk_offset, 72)?
+        } else {
+            Vec::new()
+        };
+
         Ok(Mesh {
+            buffer_unk_data,
             primitive_type,
             index_format,
             index_count,
@@ -795,10 +816,7 @@ impl<'a> LoadCtx<'a> {
                 self.reader.read_u16().ok()? as u32,
             )
         } else {
-            (
-                self.reader.read_u32().ok()?,
-                self.reader.read_u32().ok()?,
-            )
+            (self.reader.read_u32().ok()?, self.reader.read_u32().ok()?)
         };
         let index_count = self.reader.read_u32().ok()?;
         let first_vertex = self.reader.read_u32().ok()?;
@@ -907,8 +925,7 @@ impl<'a> LoadCtx<'a> {
             vb.buffer_gpu_flags.push(flags);
         }
 
-        vb.buffer_unk_data =
-            self.load_bytes_at(unk_offset, num_buffer as usize * 72)?;
+        vb.buffer_unk_data = self.load_bytes_at(unk_offset, num_buffer as usize * 72)?;
 
         let vb_data_offset = self.file_data_offset(vb.buffer_offset);
         if vb_data_offset > self.reader.data.len() {
@@ -1028,10 +1045,10 @@ impl<'a> LoadCtx<'a> {
         }
         mat.texture_slot_array =
             self.load_i64s(num_texture_ref as usize, sampler_slot_array_offset)?;
-        mat.sampler_slot_array =
-            self.load_i64s(num_sampler as usize, texture_slot_array_offset)?;
+        mat.sampler_slot_array = self.load_i64s(num_sampler as usize, texture_slot_array_offset)?;
         if num_texture_ref > 0 {
-            mat.tex_unk1_data = self.load_bytes_at(tex_unk1_offset, num_texture_ref as usize * 8)?;
+            mat.tex_unk1_data =
+                self.load_bytes_at(tex_unk1_offset, num_texture_ref as usize * 8)?;
             mat.tex_unk2_data =
                 self.load_bytes_at(tex_unk2_offset, num_texture_ref as usize * 120)?;
         }
@@ -1067,8 +1084,9 @@ impl<'a> LoadCtx<'a> {
         self.reader.read_u32()?;
 
         mat.texture_refs = self.load_strings(num_texture_ref as usize, texture_names_offset)?;
-        let samplers =
-            self.read_list(num_sampler as usize, sampler_info_array, |ctx| ctx.load_sampler())?;
+        let samplers = self.read_list(num_sampler as usize, sampler_info_array, |ctx| {
+            ctx.load_sampler()
+        })?;
         mat.samplers = Self::zip_keys_values(sampler_keys, samplers);
         if shader_param_data_offset != 0 {
             self.reader.seek(shader_param_data_offset as usize)?;
@@ -1090,7 +1108,8 @@ impl<'a> LoadCtx<'a> {
         }
         let resume = self.reader.pos;
         self.reader.seek(offset as usize)?;
-        let sa = self.load_shader_assign_data()?;
+        let mut sa = self.load_shader_assign_data()?;
+        sa.present = true;
         self.reader.seek(resume)?;
         Ok(sa)
     }
@@ -1201,9 +1220,7 @@ impl<'a> LoadCtx<'a> {
                     .map(|_| self.reader.read_string_ref())
                     .collect::<BfresResult<Vec<_>>>()?,
             )),
-            4 => Some(UserDataValue::Byte(
-                self.reader.read_bytes(count as usize)?,
-            )),
+            4 => Some(UserDataValue::Byte(self.reader.read_bytes(count as usize)?)),
             _ => None,
         };
         Ok(UserData {
@@ -1247,7 +1264,10 @@ pub fn load_from_bytes(data: &[u8]) -> BfresResult<ResFileData> {
     ctx.load_res_file()
 }
 
-pub fn load_for_export(data: &[u8], model_index: usize) -> BfresResult<(ResFileData, String, Model)> {
+pub fn load_for_export(
+    data: &[u8],
+    model_index: usize,
+) -> BfresResult<(ResFileData, String, Model)> {
     let mut ctx = LoadCtx::new(data);
     ctx.load_res_file_for_export(model_index)
 }
@@ -1276,16 +1296,18 @@ impl<'a> ResExportSession<'a> {
         })
     }
 
-    pub fn export_model(&mut self, model_index: usize) -> BfresResult<(ResFileData, String, Model)> {
-        let (model_name, model) = self.ctx.load_model_by_index(
-            self.model_dict_offset,
-            self.model_offset,
-            model_index,
-        )?;
+    pub fn export_model(
+        &mut self,
+        model_index: usize,
+    ) -> BfresResult<(ResFileData, String, Model)> {
+        let (model_name, model) =
+            self.ctx
+                .load_model_by_index(self.model_dict_offset, self.model_offset, model_index)?;
 
         if !self.footer_loaded {
             self.ctx.reader.seek(self.export_resume)?;
-            self.ctx.finish_export_file(&mut self.file, self.export_resume)?;
+            self.ctx
+                .finish_export_file(&mut self.file, self.export_resume)?;
             self.footer_loaded = true;
         }
 

@@ -113,6 +113,8 @@ pub struct SaveCtx {
     render_info_data_slots: Vec<usize>,
     current_model_index: usize,
     preserve_shader_param_headers: bool,
+    preserve_file_name_offset: bool,
+    source_file_name_offset: u32,
 }
 
 impl SaveCtx {
@@ -156,6 +158,8 @@ impl SaveCtx {
             render_info_data_slots: Vec::new(),
             current_model_index: 0,
             preserve_shader_param_headers: file.preserve_shader_param_headers,
+            preserve_file_name_offset: file.has_file_name_offset_field,
+            source_file_name_offset: file.file_name_offset_field,
         }
     }
 
@@ -178,19 +182,30 @@ impl SaveCtx {
     }
 
     pub fn save_res_file(&mut self, file: &ResFileData) {
-        self.write_header(file);
-        self.write_buffer_info_inline(file);
-        self.write_dicts(file);
-        self.write_model_headers(file);
-        self.write_model_blocks(file);
-        self.write_strings();
-        self.write_index_buffer(file);
-        self.write_vertex_buffer(file);
-        self.write_memory_pool(file);
-        self.finalize_buffer_section();
+        // Set EFFECT_LIBRARY_TRACE_SECTIONS=1 to print where each phase ends. Comparing those
+        // boundaries against a game container's landmarks localizes a layout divergence to one
+        // phase in a single run, which hex-reading a shifted file does not.
+        let trace = std::env::var_os("EFFECT_LIBRARY_TRACE_SECTIONS").is_some();
+        macro_rules! phase {
+            ($name:literal, $call:expr) => {{
+                $call;
+                if trace {
+                    eprintln!("  {:<22} ends at {:#x}", $name, self.writer.position());
+                }
+            }};
+        }
+        phase!("header", self.write_header(file));
+        phase!("buffer_info_inline", self.write_buffer_info_inline(file));
+        phase!("dicts", self.write_dicts(file));
+        phase!("models", self.write_models(file));
+        phase!("strings", self.write_strings());
+        phase!("index_buffer", self.write_index_buffer(file));
+        phase!("vertex_buffer", self.write_vertex_buffer(file));
+        phase!("memory_pool", self.write_memory_pool(file));
+        phase!("finalize_buffer", self.finalize_buffer_section());
         self.setup_relocation_table(file);
-        self.rlt.write(&mut self.writer);
-        self.writer.write_header_blocks();
+        phase!("relocation_table", self.rlt.write(&mut self.writer));
+        phase!("header_blocks", self.writer.write_header_blocks());
         self.finalize_header(file);
     }
 
@@ -209,20 +224,18 @@ impl SaveCtx {
         self.file_size_pos = self.writer.position();
         self.writer.write_u32(0);
 
-        let relocate_count = if file.version_major == 9 {
-            15
-        } else if file.version_major > 9 {
-            17
+        // From version 9 the header carries a 32-byte hole between the model dict and the
+        // animation arrays, and it is NOT relocated. Covering the whole run with one entry marked
+        // those four words as pointers and stopped short of the external-file and string-pool
+        // slots at the end — so the game rebased four words of padding and left five real
+        // pointers unrebased. `ef_return.eff` splits it as 3 slots, gap, then 10.
+        if file.version_major >= 9 {
+            self.rlt
+                .save_entry(self.writer.position(), 3, 1, 0, SECTION1);
         } else {
-            13
-        };
-        self.rlt.save_entry(
-            self.writer.position(),
-            relocate_count,
-            1,
-            0,
-            SECTION1,
-        );
+            self.rlt
+                .save_entry(self.writer.position(), 13, 1, 0, SECTION1);
+        }
 
         self.save_string_ref(&file.name);
         let model_offset_pos = self.save_offset_slot();
@@ -231,6 +244,8 @@ impl SaveCtx {
 
         if file.version_major >= 9 {
             self.writer.write_zeroes(32);
+            self.rlt
+                .save_entry(self.writer.position(), 10, 1, 0, SECTION1);
         }
 
         let ska_pos = self.save_offset_slot();
@@ -245,20 +260,21 @@ impl SaveCtx {
         let scene_anim_dict_pos = self.save_offset_slot();
 
         if file.models.len() > 0 {
-            self.rlt.save_entry(self.writer.position(), 1, 1, 0, SECTION4);
+            self.rlt
+                .save_entry(self.writer.position(), 1, 1, 0, SECTION4);
         }
         self.saved_memory_pool_pointers.push(self.writer.position());
         self.writer.write_u64(0);
 
-        if !file.models.is_empty() {
-            self.rlt.save_entry(self.writer.position(), 1, 1, 0, SECTION1);
-        }
+        // One run of five: buffer info, external array, external dict, the reserved word, and the
+        // string pool. Marking only the first and last left the three between them unrebased.
+        self.rlt
+            .save_entry(self.writer.position(), 5, 1, 0, SECTION1);
         self.buffer_info_header_pos = self.save_offset_slot();
 
         let ext_pos = self.save_offset_slot();
         let ext_dict_pos = self.save_offset_slot();
         self.writer.write_i64(0);
-        self.rlt.save_entry(self.writer.position(), 1, 1, 0, SECTION1);
         self.string_pool_pos = self.writer.position();
         self.writer.write_u64(0);
         self.writer.write_u32(0);
@@ -276,8 +292,12 @@ impl SaveCtx {
         self.writer.write_u16(0);
         self.writer.write_u16(file.external_files.len() as u16);
         if file.version_major >= 9 {
-            self.writer.write_u8(0);
-            self.writer.write_u8(1);
+            // Write what the SOURCE had. These two bytes used to be hardcoded `0, 1`, which
+            // invented a value: Nintendo's own effect containers carry 0 here, and the loader
+            // treats `reserve10 == 1` as a signal to force a 0x1000 data alignment — so every
+            // file we wrote came back claiming something the original never said.
+            self.writer.write_u8(file.external_flag);
+            self.writer.write_u8(file.reserve10);
         } else {
             self.writer.write_u8(file.external_flag);
             self.writer.write_u8(file.reserve10);
@@ -308,10 +328,17 @@ impl SaveCtx {
         }
     }
 
-    fn write_model_headers(&mut self, file: &ResFileData) {
+    /// Write each model's subheaders immediately followed by its own block.
+    ///
+    /// Game containers interleave per model — `ef_bomberman.eff` repeats FVTX/FMAT/FSHP/FSKL on a
+    /// fixed 1328-byte stride, one group per model. Emitting all six headers and then all six
+    /// blocks produced the same total size but a different order, so every inter-model pointer
+    /// landed somewhere the original never pointed.
+    fn write_models(&mut self, file: &ResFileData) {
         for (i, (_, model)) in file.models.iter().enumerate() {
             self.current_model_index = i;
             self.write_model_subheaders(model, file.version_major);
+            self.write_model_block(model, file.version_major);
         }
     }
 
@@ -331,21 +358,20 @@ impl SaveCtx {
         self.write_offset(self.buffer_info_header_pos);
         self.inline_buffer_info_pos = self.writer.position();
         self.total_buffer_size_pos = self.writer.position();
-        self.writer.write_u32(34);
+        // Echo the source's value; 34 is only a fallback for containers we synthesised.
+        self.writer.write_u32(if file.has_buffer_info_unk {
+            file.buffer_info_unk
+        } else {
+            34
+        });
         let total_buffer_size = self.compute_buffer_total_size(file);
         self.writer.write_u32(total_buffer_size as u32);
-        self.rlt.save_entry(self.writer.position(), 1, 1, 0, SECTION2);
+        self.rlt
+            .save_entry(self.writer.position(), 1, 1, 0, SECTION2);
         self.index_buffer_offset_pos = self.writer.position();
         self.buffer_offset_field_pos = self.writer.position();
         self.writer.write_i64(0);
         self.writer.write_zeroes(16);
-    }
-
-    fn write_model_blocks(&mut self, file: &ResFileData) {
-        for (i, (_, model)) in file.models.iter().enumerate() {
-            self.current_model_index = i;
-            self.write_model_block(model, file.version_major);
-        }
     }
 
     fn save_model_header(&mut self, model: &Model, version_major: u32) {
@@ -356,12 +382,17 @@ impl SaveCtx {
             self.writer.save_header_block(false);
         }
 
-        let relocate_count = if version_major >= 10 {
-            11
-        } else {
-            10
+        // Like the file header, this run is broken by a padding word that must NOT be relocated,
+        // and the run continues past it to the trailing reserved slot. One entry of 10 straddled
+        // the padding at +0x40 and stopped two slots early.
+        let first_run = match version_major {
+            0..=8 => 10,
+            // v9 pads between the material array and its dict; v10 pads after the dict.
+            9 => 7,
+            _ => 8,
         };
-        self.rlt.save_entry(self.writer.position(), relocate_count, 1, 0, SECTION1);
+        self.rlt
+            .save_entry(self.writer.position(), first_run, 1, 0, SECTION1);
 
         self.save_string_ref(&model.name);
         self.save_string_ref(&model.path);
@@ -372,10 +403,14 @@ impl SaveCtx {
         let mat_pos = self.save_offset_slot();
         if version_major == 9 {
             self.writer.write_u64(0);
+            self.rlt
+                .save_entry(self.writer.position(), 4, 1, 0, SECTION1);
         }
         let mat_dict_pos = self.save_offset_slot();
         if version_major >= 10 {
             self.writer.write_u64(0);
+            self.rlt
+                .save_entry(self.writer.position(), 3, 1, 0, SECTION1);
         }
         let _user_pos = self.save_offset_slot();
         let _user_dict_pos = self.save_offset_slot();
@@ -502,7 +537,14 @@ impl SaveCtx {
         } else {
             self.writer.save_header_block(false);
         }
-        self.rlt.save_entry(self.writer.position(), 4, 1, 0, SECTION1);
+        // From v9 the reserved word that follows the four pointers is relocated with them.
+        self.rlt.save_entry(
+            self.writer.position(),
+            if version_major >= 9 { 5 } else { 4 },
+            1,
+            0,
+            SECTION1,
+        );
         let bone_dict = self.save_offset_slot();
         let bone_array = self.save_offset_slot();
         let matrix = self.save_offset_slot();
@@ -513,13 +555,15 @@ impl SaveCtx {
         if version_major >= 9 {
             self.writer.write_u64(0);
         }
-        self.rlt.save_entry(self.writer.position(), 1, 1, 0, SECTION1);
+        self.rlt
+            .save_entry(self.writer.position(), 1, 1, 0, SECTION1);
         let mirror = self.save_offset_slot();
         if version_major < 9 {
             self.writer.write_u32(skel.flags);
         }
         self.writer.write_u16(skel.bones.len() as u16);
-        self.writer.write_u16(skel.inverse_model_matrices.len() as u16);
+        self.writer
+            .write_u16(skel.inverse_model_matrices.len() as u16);
         self.writer.write_u16(skel.num_rigid_matrices);
         if version_major >= 9 {
             self.writer.write_u16(0);
@@ -606,7 +650,9 @@ impl SaveCtx {
         } else {
             self.writer.write_zeroes(12);
         }
-        self.rlt.save_entry(self.writer.position(), 8, 1, 0, SECTION1);
+        // 9: the eight pointers plus the trailing reserved word.
+        self.rlt
+            .save_entry(self.writer.position(), 9, 1, 0, SECTION1);
         self.save_string_ref(&shape.name);
         let vtx_runtime = self.save_offset_slot();
         self.pending_shape_vtx_runtime_slots.push(vtx_runtime);
@@ -650,7 +696,8 @@ impl SaveCtx {
             self.save_mesh_header(mesh);
         }
         if !shape.meshes.is_empty() {
-            self.writer.write_offset_to(mesh_header_slot, first_mesh_pos);
+            self.writer
+                .write_offset_to(mesh_header_slot, first_mesh_pos);
         }
 
         if !shape.skin_bone_indices.is_empty() {
@@ -715,10 +762,14 @@ impl SaveCtx {
             } else if !self.mesh_submesh_slots.is_empty() {
                 self.mesh_submesh_slots.remove(0);
             }
+            // Only emit the block when the SOURCE had one; otherwise leave the slot null, as
+            // game containers do. See `Mesh::buffer_unk_data`.
             let unk_slot = self.mesh_unk_slots.remove(0);
-            let unk_start = self.writer.position();
-            self.writer.write_zeroes(72);
-            self.writer.write_offset_to(unk_slot, unk_start);
+            if !mesh.buffer_unk_data.is_empty() {
+                let unk_start = self.writer.position();
+                self.writer.write_bytes(&mesh.buffer_unk_data);
+                self.writer.write_offset_to(unk_slot, unk_start);
+            }
             let size_slot = self.mesh_buffer_size_slots.remove(0);
             let size_start = self.writer.position();
             self.writer.write_u32(mesh.index_data.len() as u32);
@@ -730,13 +781,16 @@ impl SaveCtx {
     }
 
     fn save_mesh_header(&mut self, mesh: &Mesh) {
-        self.rlt.save_entry(self.writer.position(), 1, 1, 0, SECTION1);
+        self.rlt
+            .save_entry(self.writer.position(), 1, 1, 0, SECTION1);
         let sub_slot = self.save_offset_slot();
         self.mesh_submesh_slots.push(sub_slot);
-        self.rlt.save_entry(self.writer.position(), 1, 1, 0, SECTION4);
+        self.rlt
+            .save_entry(self.writer.position(), 1, 1, 0, SECTION4);
         self.saved_memory_pool_pointers.push(self.writer.position());
         self.writer.write_u64(0);
-        self.rlt.save_entry(self.writer.position(), 2, 1, 0, SECTION1);
+        self.rlt
+            .save_entry(self.writer.position(), 2, 1, 0, SECTION1);
         let unk_slot = self.save_offset_slot();
         self.mesh_unk_slots.push(unk_slot);
         let size_slot = self.save_offset_slot();
@@ -762,13 +816,17 @@ impl SaveCtx {
         } else {
             self.writer.write_zeroes(12);
         }
-        self.rlt.save_entry(self.writer.position(), 2, 1, 0, SECTION1);
+        self.rlt
+            .save_entry(self.writer.position(), 2, 1, 0, SECTION1);
         let attr = self.save_offset_slot();
         let attr_dict = self.save_offset_slot();
-        self.rlt.save_entry(self.writer.position(), 1, 1, 0, SECTION4);
+        self.rlt
+            .save_entry(self.writer.position(), 1, 1, 0, SECTION4);
         self.saved_memory_pool_pointers.push(self.writer.position());
         self.writer.write_u64(0);
-        self.rlt.save_entry(self.writer.position(), 4, 1, 0, SECTION1);
+        // Five, not four: the trailing reserved word is relocated too, as it is in the file header.
+        self.rlt
+            .save_entry(self.writer.position(), 5, 1, 0, SECTION1);
         let unk = self.save_offset_slot();
         let unk2 = self.save_offset_slot();
         let sizes = self.save_offset_slot();
@@ -785,14 +843,15 @@ impl SaveCtx {
         } else {
             self.writer.write_u16(0);
         }
-        self.vertex_buffer_header_slots.push(VertexBufferHeaderSlots {
-            attr,
-            attr_dict,
-            unk,
-            unk2: unk2,
-            sizes,
-            strides,
-        });
+        self.vertex_buffer_header_slots
+            .push(VertexBufferHeaderSlots {
+                attr,
+                attr_dict,
+                unk,
+                unk2: unk2,
+                sizes,
+                strides,
+            });
     }
 
     fn write_vertex_buffer_block(&mut self, vb: &VertexBuffer, version_major: u32) {
@@ -812,6 +871,10 @@ impl SaveCtx {
             }
         }
         if !vb.buffers.is_empty() {
+            // A block of its own, never the mesh's. Sharing was tried on the theory that one
+            // block served both; the game's own files disprove it — `ef_return.eff` carries two
+            // distinct 72-byte blocks at 0x4a0 and 0x538 and points the mesh at one, the vertex
+            // buffer at the other. Sharing shifted every following offset back by 72 per model.
             let unk_start = self.writer.position();
             self.writer.write_offset_to(slots.unk, unk_start);
             if vb.buffer_unk_data.len() == vb.buffers.len() * 72 {
@@ -822,8 +885,10 @@ impl SaveCtx {
             let sizes_start = self.writer.position();
             self.writer.write_offset_to(slots.sizes, sizes_start);
             for (i, _) in vb.buffers.iter().enumerate() {
-                self.writer.write_u32(vb.buffer_sizes.get(i).copied().unwrap_or(0));
-                self.writer.write_u32(vb.buffer_gpu_flags.get(i).copied().unwrap_or(0));
+                self.writer
+                    .write_u32(vb.buffer_sizes.get(i).copied().unwrap_or(0));
+                self.writer
+                    .write_u32(vb.buffer_gpu_flags.get(i).copied().unwrap_or(0));
                 self.writer.write_zeroes(8);
             }
             let strides_start = self.writer.position();
@@ -865,7 +930,9 @@ impl SaveCtx {
         if version_major >= 10 {
             return;
         }
-        self.rlt.save_entry(self.writer.position(), 15, 1, 0, SECTION1);
+        // 16: the fifteen pointers plus the trailing reserved word.
+        self.rlt
+            .save_entry(self.writer.position(), 16, 1, 0, SECTION1);
         self.save_string_ref(&mat.name);
         let render = self.save_offset_slot();
         let render_dict = self.save_offset_slot();
@@ -882,7 +949,8 @@ impl SaveCtx {
         let _user_dict = self.save_offset_slot();
         let volatile = self.save_offset_slot();
         self.writer.write_i64(0);
-        self.rlt.save_entry(self.writer.position(), 2, 1, 0, SECTION1);
+        self.rlt
+            .save_entry(self.writer.position(), 2, 1, 0, SECTION1);
         let sampler_slot = self.save_offset_slot();
         let texture_slot = self.save_offset_slot();
         if version_major != 9 {
@@ -1139,7 +1207,12 @@ impl SaveCtx {
     }
 
     fn write_shader_assign_block(&mut self, sa: &ShaderAssign, header_slot: usize) {
-        self.rlt.save_entry(self.writer.position(), 8, 1, 0, SECTION1);
+        // Leave the header slot null when the source had none, rather than inventing a block.
+        if !sa.present {
+            return;
+        }
+        self.rlt
+            .save_entry(self.writer.position(), 8, 1, 0, SECTION1);
         self.write_offset(header_slot);
         self.save_string_ref(&sa.shader_archive_name);
         self.save_string_ref(&sa.shading_model_name);
@@ -1200,7 +1273,10 @@ impl SaveCtx {
         self.writer.write_signature("_STR");
         self.writer.save_header_block(false);
         let keys = self.strings.pool_keys();
-        self.writer.write_u32(keys.len() as u32);
+        // The field holds one LESS than the number of strings — `load_string_table` reads
+        // `0..=count`, and the game's own tables confirm it (`ef_return.eff` stores 10 for the
+        // same 11 strings we were labelling 11).
+        self.writer.write_u32(keys.len().saturating_sub(1) as u32);
         self.strings.pool_start = self.writer.position();
         let mut estimated_len = 0usize;
         for key in &keys {
@@ -1211,12 +1287,22 @@ impl SaveCtx {
         }
         self.strings.pool_len = estimated_len;
         self.writer.write_zeroes(estimated_len);
-        self.strings.write_in_pool(&mut self.writer, self.file_name_header_pos);
+        self.strings
+            .write_in_pool(&mut self.writer, self.file_name_header_pos);
+        // Restore the header's own name-offset field if the source had one. `write_in_pool`
+        // patches in a pointer into our pool, but game containers carry 0 here — inventing a
+        // value is a gratuitous divergence from the only output known to work on hardware.
+        if self.preserve_file_name_offset {
+            self.writer
+                .patch_u32(self.file_name_header_pos, self.source_file_name_offset);
+        }
         self.writer.align_bytes(2);
         self.end_of_string_table = self.writer.position();
         let string_pool_size = self.end_of_string_table - string_block_start;
-        self.writer.patch_u64(self.string_pool_pos, self.strings.pool_start as u64);
-        self.writer.patch_u32(self.string_pool_pos + 8, string_pool_size as u32);
+        self.writer
+            .patch_u64(self.string_pool_pos, self.strings.pool_start as u64);
+        self.writer
+            .patch_u32(self.string_pool_pos + 8, string_pool_size as u32);
     }
 
     fn write_index_buffer(&mut self, file: &ResFileData) {
@@ -1264,8 +1350,10 @@ impl SaveCtx {
                 .patch_i64(self.buffer_offset_field_pos, self.buffer_data_start as i64);
         }
         if self.buffer_info_header_pos != 0 && self.inline_buffer_info_pos != 0 {
-            self.writer
-                .patch_u64(self.buffer_info_header_pos, self.inline_buffer_info_pos as u64);
+            self.writer.patch_u64(
+                self.buffer_info_header_pos,
+                self.inline_buffer_info_pos as u64,
+            );
         }
     }
 
@@ -1307,7 +1395,8 @@ impl SaveCtx {
         self.writer.align_bytes(align);
         let buffer_end = self.writer.position();
         let section2_size = buffer_end - self.buffer_info_offset;
-        self.writer.patch_u32(self.total_buffer_size_pos + 4, section2_size as u32);
+        self.writer
+            .patch_u32(self.total_buffer_size_pos + 4, section2_size as u32);
         self.memory_pool_offset = self.writer.position();
         self.writer.write_zeroes(288);
         for ptr in &self.saved_memory_pool_pointers {
@@ -1356,12 +1445,10 @@ impl SaveCtx {
             .set_section(SECTION2, self.buffer_info_offset as u32, index_size);
 
         let vertex_size = Self::computed_vertex_buffer_size(file);
-        self.rlt.set_section(
-            SECTION3,
-            self.vertex_buffer_offset_pos as u32,
-            vertex_size,
-        );
-        self.rlt.set_section(SECTION4, self.memory_pool_offset as u32, 288);
+        self.rlt
+            .set_section(SECTION3, self.vertex_buffer_offset_pos as u32, vertex_size);
+        self.rlt
+            .set_section(SECTION4, self.memory_pool_offset as u32, 288);
         let sec5_pos = if self.memory_pool_offset != 0 {
             self.memory_pool_offset as u32
         } else {
@@ -1377,7 +1464,8 @@ impl SaveCtx {
                 self.rlt.written_offset as u32,
             );
         }
-        self.writer.patch_u32(self.file_size_pos, self.writer.position() as u32);
+        self.writer
+            .patch_u32(self.file_size_pos, self.writer.position() as u32);
     }
 }
 
@@ -1406,8 +1494,38 @@ fn shape_gpu_alignment(model: &Model, shape: &Shape) -> usize {
         .unwrap_or(8)
 }
 
+/// Alignment the GPU region requires for one vertex buffer's data.
+///
+/// `ResVertex + 0x56`, "alignment of vertex buffer data in GPU region". 8 is the fallback for
+/// containers that leave it unset.
+pub(crate) fn vertex_gpu_alignment(vb: &crate::bfres::types::VertexBuffer) -> u32 {
+    if vb.gpu_buffer_alignment != 0 {
+        vb.gpu_buffer_alignment as u32
+    } else {
+        8
+    }
+}
+
+/// Record where each buffer will land in the GPU region.
+///
+/// These offsets are what the GPU reads through — `ResMesh + 0x20` and `ResVertex + 0x48`, both
+/// relative to the region start — so they MUST agree with where [`ResFileSaver::write_index_buffer`]
+/// and [`ResFileSaver::write_vertex_buffer`] actually put the bytes.
+///
+/// They did not. Those writers align each vertex chunk to the buffer's own
+/// `gpu_buffer_alignment`, while this function recorded offsets using a hardcoded 8. For any
+/// model with a larger alignment every recorded offset pointed somewhere the data was not, and
+/// the mesh drew nothing.
+///
+/// It survived every round-trip test because the LOADER re-walks the region applying the same
+/// real alignment, so it lands on the right bytes whatever the offsets say and the data looks
+/// intact. Only the GPU, which trusts the offsets, sees the difference.
+///
+/// The region base is aligned to `data_alignment()` and every GPU alignment divides it, so
+/// advancing this relative cursor is equivalent to the writers aligning their absolute
+/// position.
 fn assign_buffer_offsets(file: &mut ResFileData) {
-    // Match C# Mesh.SetFaceBufferOffset: append index data, then pad for the next mesh.
+    // Index data first, matching C# Mesh.SetFaceBufferOffset.
     let mut index_cursor = 0u32;
     for (_, model) in &mut file.models {
         for (_, shape) in &mut model.shapes {
@@ -1419,14 +1537,15 @@ fn assign_buffer_offsets(file: &mut ResFileData) {
         }
     }
 
-    // Match C# VertexBuffer.SetVertexBufferArrayOffset: align to 8 before each vertex chunk.
+    // Then vertex data, each chunk on its own buffer's GPU alignment.
     let mut vertex_cursor = index_cursor;
     for (_, model) in &mut file.models {
         for vb in &mut model.vertex_buffers {
-            vertex_cursor = align_up(vertex_cursor, 8);
+            let align = vertex_gpu_alignment(vb);
+            vertex_cursor = align_up(vertex_cursor, align);
             vb.buffer_offset = vertex_cursor;
             for buf in &vb.buffers {
-                vertex_cursor = align_up(vertex_cursor, 8);
+                vertex_cursor = align_up(vertex_cursor, align);
                 vertex_cursor += buf.len() as u32;
             }
         }
@@ -1437,7 +1556,8 @@ pub fn save_to_bytes(file: &ResFileData) -> Vec<u8> {
     let mut file = file.clone();
     assign_buffer_offsets(&mut file);
     if file.version_major >= 9 && !file.models.is_empty() {
-        file.reserve10 = 1;
+        // Keep the 0x1000 GPU-region alignment, but do NOT fabricate `reserve10`: it is a
+        // header value belonging to the source file, and the writer now round-trips it.
         file.data_alignment_override = 0x1000;
     }
     let mut ctx = SaveCtx::new(&file);

@@ -93,6 +93,13 @@ pub struct Mesh {
     pub face_buffer_offset: u32,
     /// When true, PrimitiveType/IndexFormat are serialized as u16 (C# Write(..., true)).
     pub compact_enums: bool,
+    /// The mesh's "buffer unk" block, captured verbatim, or empty when the source had none.
+    ///
+    /// The writer used to fabricate a fresh 72-byte zero block for EVERY mesh and point the
+    /// header slot at it. Game containers do not, which is where our rebuilds gained exactly
+    /// 72 bytes per mesh (Kirby +2808 over 39, Bomberman +432 over 6) and why every downstream
+    /// offset shifted.
+    pub buffer_unk_data: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -119,6 +126,12 @@ pub struct ResString {
 
 #[derive(Debug, Clone, Default)]
 pub struct ShaderAssign {
+    /// False when the material's `FMAT+0x20` pointer was null in the source.
+    ///
+    /// A null pointer and an all-default block are different on disk but both used to load as
+    /// `ShaderAssign::default()`, so the writer synthesised a 72-byte block for materials that
+    /// never had one — shifting the string pool and everything after it.
+    pub present: bool,
     pub shader_archive_name: String,
     pub shading_model_name: String,
     pub revision: u32,
@@ -258,6 +271,23 @@ pub struct ResFileData {
     pub target_address_size: u8,
     pub external_flag: u8,
     pub reserve10: u8,
+    /// The header's own "offset to file name" field (0x10), preserved verbatim.
+    ///
+    /// Game-authored effect containers leave this ZERO; the writer used to patch in a pointer
+    /// into its string pool, which is a value the source never had. Round-tripping it is part
+    /// of getting `canonicalize` to reproduce the input byte for byte, which is the only local
+    /// proof of a correct writer that does not depend on trusting another implementation.
+    pub file_name_offset_field: u32,
+    /// True when [`Self::file_name_offset_field`] came from a real file rather than a default.
+    pub has_file_name_offset_field: bool,
+    /// First word of the inline buffer-info block, preserved from the source.
+    ///
+    /// The writer hardcoded 34; game containers vary (`ef_return.eff` carries 36). It sits
+    /// immediately before the GPU region's declared size, so a wrong value here was the first
+    /// byte to diverge in an otherwise faithful round-trip.
+    pub buffer_info_unk: u32,
+    /// True when [`Self::buffer_info_unk`] came from a real file rather than a default.
+    pub has_buffer_info_unk: bool,
     pub data_alignment_override: u32,
     pub models: IndexMap<String, Model>,
     pub external_files: IndexMap<String, ExternalFile>,

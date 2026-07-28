@@ -91,7 +91,13 @@ fn generate_dict_nodes(keys: &[String]) -> Vec<DictNode> {
 
     for key in &key_refs {
         let data = BigUint::from_bytes_be(key.as_bytes());
-        insert_dict_node(&mut tree_nodes, &mut entry_order, &mut entry_indexes, key, data);
+        insert_dict_node(
+            &mut tree_nodes,
+            &mut entry_order,
+            &mut entry_indexes,
+            key,
+            data,
+        );
     }
 
     let mut nodes = vec![

@@ -6,14 +6,8 @@ use indexmap::IndexMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BfresError {
-    OutOfBounds {
-        pos: usize,
-        need: usize,
-        len: usize,
-    },
-    InvalidOffset {
-        offset: usize,
-    },
+    OutOfBounds { pos: usize, need: usize, len: usize },
+    InvalidOffset { offset: usize },
     InvalidMagic,
     InvalidData(String),
 }
@@ -253,7 +247,9 @@ impl RelocationTable {
         for section in &mut self.sections {
             section.entries.sort_by_key(|entry| entry.position);
         }
-        writer.align_bytes(256);
+        // No alignment: the game writes `_RLT` immediately after the buffer section. Padding to
+        // 256 put it at the next boundary (0x2200 where `ef_return.eff` has 0x2120) and inflated
+        // every container by the gap.
         let position = writer.position();
         self.written_offset = position;
         if self.relocation_table_offset_pos != 0 {
@@ -282,7 +278,6 @@ impl RelocationTable {
             }
         }
     }
-
 }
 
 impl BinWriter {
