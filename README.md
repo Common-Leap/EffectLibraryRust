@@ -6,17 +6,20 @@ Rust library and CLI for loading and saving Nintendo Switch VFX effect files (`.
 
 ## What's new in 1.1.1
 
-1.1.1 is about containers the **game** accepts, not just containers that parse. A file can round-trip perfectly in software and still draw nothing on hardware, because the runtime relocates pointers using a table the writer has to get exactly right. Both the BFRES and BNSH writers had defects of that shape, and structural round-trip tests could not see either one.
+Rewritten effect assets are now accepted by the game's own loader, not merely re-readable by other tools. A container can round-trip perfectly in software and still draw nothing on hardware, because the runtime rebases pointers through a relocation table that has to be exactly right. 1.1.1 makes both the BFRES and BNSH writers reproduce that table.
 
-**BFRES: the container is now the game's own layout.** Measured against the 296 BFRES pools in an extracted `effect/` tree: 1 of 296 reproduced byte-exactly before, 295 do now (the one exception is an editor-written preview file, not game data), and the relocation set matches on 292.
+**BFRES output matches the game's layout.** Across the 296 BFRES pools in an extracted `effect/` tree, 295 are reproduced byte-exactly and 292 have an identical relocation set. The one non-matching pool is an editor-written preview file rather than game data. In practice this means models you export, merge, and write back keep rendering in-game.
 
-The defect that mattered was the relocation table. The writer marked four words of header padding as pointers and left five real pointers unrebased — so the game rewrote padding and followed addresses it never fixed up. Header, model, FVTX, FMAT, FSHP and FSKL runs all had to stop straddling their padding words and extend to their trailing reserved slot. Alongside that: no synthesised `ShaderAssign` block for materials whose pointer was null, a private 72-byte block per vertex buffer, the source's buffer-info word echoed instead of hardcoded, the string count field holding one *less* than the number of strings, `_RLT` written immediately after the buffer section rather than padded to 256, models interleaved header/block instead of all-headers-then-all-blocks, and single-model exports carrying their source header and dict key through so a merge reproduces the container its models came from.
+**BNSH relocation tables are derived from the file itself.** Each entry is taken from a position the writer actually stored a file offset at, so the runtime never rebases a slot that does not hold a pointer.
 
-**BNSH: the relocation table is derived, not hand-placed.** It is now built from the set of positions the writer actually wrote a file offset to. The previous table listed slots holding no offset; at load the runtime adds the image base to every listed slot, so each of those became a pointer to the base address and the game hung walking the container.
+**Fidelity checks you can run on your own dump.** `crate/tests/bfres_corpus_fidelity.rs` compares body bytes, the GPU region through an export-and-merge cycle, and relocation sets across an entire `effect/` tree. Three containers are known to relocate a different slot set and are listed explicitly in the test, so any new gap is visible.
 
-**Fidelity tests you can run against your own dump.** `crate/tests/bfres_corpus_fidelity.rs` compares body bytes, the GPU region through a merge, and relocation sets across a whole `effect/` tree. Three containers still relocate a different slot set; they are listed explicitly in the test so the gap cannot silently grow.
+**New public API:**
 
-**New public API.** `bfres::export_single_model_with_session` (reuses one parse across many exports), `bfres::merge_model_files`, and `bntx::build_single_texture_bntx_public` — slice one texture out of a pool as its own BNTX without going through the filesystem. `PrimitiveInfo::preserve_binary_data` writes a primitive pool back verbatim instead of canonicalizing it; it exists for containers this crate does not model fully, and is off by default because canonicalizing is what reproduces the game's own layout.
+- `bfres::export_single_model_with_session` — reuse one parse across many exports.
+- `bfres::merge_model_files` — combine models from several containers into one.
+- `bntx::build_single_texture_bntx_public` — slice one texture out of a pool as its own BNTX, in memory.
+- `PrimitiveInfo::preserve_binary_data` — write a primitive pool back verbatim instead of canonicalizing it. Off by default; canonicalizing is what reproduces the game's layout, so reach for this only when a container uses features this crate does not model.
 
 ## Build
 
@@ -128,9 +131,9 @@ Scripts under `crate/scripts/` download/build reference tools and locate local g
 ```bash
 cd crate
 python3 scripts/compare_setup.py --all          # optional: prefetch tools + effect symlink
-python3 scripts/batch_eff_roundtrip.py          # C# dump → C# vs Rust rebuild (328 effects)
+python3 scripts/batch_eff_roundtrip.py          # C# dump → C# vs Rust rebuild, every effect found
 python3 scripts/batch_eff_compare.py            # C# vs local dump accuracy
-python3 scripts/compare_published_vs_optimized.py  # crates.io 1.0.0 vs local
+python3 scripts/compare_published_vs_optimized.py  # published crates.io baseline vs local
 python3 scripts/speedtest_csharp_rust.py        # dump-only timing
 python3 scripts/speedtest_roundtrip.py --csharp # dump + build timing
 ```
@@ -149,7 +152,7 @@ EFFECT_LIBRARY_EFF_CORPUS=/path/to/export/effect cargo test --test bfres_corpus_
 
 Three checks run: the body bytes of every pool, the GPU region after a single-model export and merge, and the `_RLT` relocation set. Without the variable they skip.
 
-The relocation check is the one that catches faults nothing else can — a container with a wrong table parses correctly in every reader and still draws nothing on hardware. Read the table's section count at `_RLT + 8`; reading it from the wrong offset compares two empty sets and reports a perfect match, which is exactly how an earlier version of this test passed while the writer was broken.
+The relocation check catches faults nothing else can: a container with a wrong table parses correctly in every reader and still draws nothing on hardware. If you extend this check, read the table's section count from `_RLT + 8` — reading it from any other offset compares two empty sets and reports a perfect match regardless of what the writer produced.
 
 Set `EFFECT_LIBRARY_TRACE_SECTIONS=1` to have the BFRES writer print each section as it is emitted, for locating where a mismatch starts.
 

@@ -5,7 +5,6 @@ edition = "2021"
 description = "Load, dump, and re-encode Nintendo Switch VFX effect files (.eff, .ptcl, BFRES, BNTX, BNSH)"
 readme = "README.md"
 license = "MIT"
-license-file = "../LICENSE"
 authors = ["Common Leap"]
 repository = "https://github.com/Common-Leap/EffectLibraryRust"
 homepage = "https://github.com/Common-Leap/EffectLibraryRust"

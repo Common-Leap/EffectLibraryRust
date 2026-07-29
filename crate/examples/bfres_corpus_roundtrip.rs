@@ -1,9 +1,8 @@
 //! Round-trip every BFRES pool in a corpus of game `.eff` files and localize the first divergence.
 //!
 //! The writer is only trustworthy if `save(load(x)) == x` byte-for-byte on files the game itself
-//! ships. Anything else means our layout rule differs from Nintendo's somewhere, and a merged
-//! container built with that rule can be structurally parseable yet unusable on hardware — which
-//! is exactly the failure being chased (a rebuilt pool draws nothing).
+//! ships. A divergence means the layout rule here differs from Nintendo's somewhere, and a merged
+//! container built on that rule can be structurally parseable yet still draw nothing on hardware.
 //!
 //! Usage:
 //!   cargo run --release --example bfres_corpus_roundtrip -- <dir-of-eff-files> [max_files]

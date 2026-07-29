@@ -795,7 +795,7 @@ impl EmitterData {
             if let Some(EmitterCombinerVariant::V36(c)) = &self.combiner {
                 c.write(&mut buf)?;
             }
-        } else if version_check(Some((VersionCompare::Greater, 40)), version) {
+        } else if has_gt_40 {
             if let Some(EmitterCombinerVariant::V40(c)) = &self.combiner {
                 c.write_combiner_body(&mut buf, version)?;
             }
@@ -804,7 +804,7 @@ impl EmitterData {
         self.shader_references.write(&mut buf, version)?;
         self.action.write(&mut buf, version)?;
 
-        if version_check(Some((VersionCompare::Greater, 40)), version) {
+        if has_gt_40 {
             buf.write_fixed_string(self.depth_mode.as_deref().unwrap_or(""), 16)?;
             buf.write_fixed_string(self.pass_info.as_deref().unwrap_or(""), 52)?;
         }
@@ -840,7 +840,7 @@ impl EmitterData {
         if let Some(s) = &self.sampler2 {
             s.write(&mut buf, version)?;
         }
-        if version_check(Some((VersionCompare::Greater, 40)), version) {
+        if has_gt_40 {
             if let Some(s) = &self.sampler3 {
                 s.write(&mut buf, version)?;
             }
@@ -861,7 +861,7 @@ impl EmitterData {
         if let Some(a) = &self.texture_anim2 {
             a.write(&mut buf)?;
         }
-        if version_check(Some((VersionCompare::Greater, 40)), version) {
+        if has_gt_40 {
             if let Some(a) = &self.texture_anim3 {
                 a.write(&mut buf)?;
             }

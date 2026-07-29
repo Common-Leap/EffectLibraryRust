@@ -1,15 +1,14 @@
 //! Calibrate the BFRES writer against the game's own containers.
 //!
-//! A writer is only trustworthy if it reproduces files the game ships. These invariants were
-//! established by measuring all 296 BFRES pools under an extracted `effect/` tree, and each one
-//! caught a real defect:
+//! A writer is only trustworthy if it reproduces files the game ships. These invariants are
+//! measured across all 296 BFRES pools under an extracted `effect/` tree:
 //!
-//!   * body byte-exactness caught a spurious `ShaderAssign` block, a shared-instead-of-duplicated
-//!     72-byte buffer block, a hardcoded buffer-info word, an off-by-one string count, a 256-byte
-//!     alignment before `_RLT`, and models written grouped-by-phase instead of interleaved;
-//!   * relocation-set equality caught the writer marking four words of header padding as pointers
-//!     while leaving five real pointers unrebased — the defect that made rebuilt pools parse
-//!     perfectly and draw nothing on hardware.
+//!   * body byte-exactness covers `ShaderAssign` synthesis, per-vertex-buffer 72-byte blocks, the
+//!     buffer-info word, string counts, 256-byte alignment before `_RLT`, and the order models are
+//!     written in;
+//!   * relocation-set equality covers which slots are marked as pointers. This is the check that
+//!     distinguishes a container the game can load from one that parses perfectly in software and
+//!     draws nothing on hardware.
 //!
 //! Point `EFFECT_LIBRARY_EFF_CORPUS` at a directory of `.eff` files to run these.
 

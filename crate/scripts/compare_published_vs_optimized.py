@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Compare crates.io effect_library 1.0.0 dump output vs local 1.1.0 build."""
+"""Compare the published crates.io effect_library baseline's dump output vs the local build.
+
+The baseline version is PUBLISHED_CRATE_VERSION in compare_setup.py.
+"""
 
 import filecmp
 import os

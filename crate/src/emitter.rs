@@ -1507,13 +1507,18 @@ pub struct CombinedEmitterCombinerV40 {
     pub padding1: u8,
     #[serde(rename = "padding2")]
     pub padding2: u8,
-    #[serde(rename = "padding")]
+    // These trailing v50+ fields come from the C# `EmitterCombinerV40` class, which is separate
+    // from `EmitterCombiner` and so carries its own capitalised `Padding*` names. Merging both
+    // classes into this one struct means those names have to stay distinct from the lowercase
+    // `padding1`/`padding2` above: sharing a name makes serde emit the same JSON key twice and
+    // the dump then fails to reload with a duplicate-field error.
+    #[serde(rename = "Padding")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding: Option<i16>,
-    #[serde(rename = "padding2")]
+    #[serde(rename = "Padding2")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding2_opt: Option<u32>,
-    #[serde(rename = "padding3")]
+    #[serde(rename = "Padding3")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub padding3: Option<u32>,
 }
