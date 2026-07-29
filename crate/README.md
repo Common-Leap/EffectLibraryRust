@@ -60,7 +60,7 @@ Submodules `bfres`, `bntx`, and `bnsh` expose load/save helpers for embedded ass
 
 ## What's new in 1.1.1
 
-BFRES and BNSH now write relocation tables the game's own loader accepts, not merely tables that parse. Measured against 296 game BFRES pools, the container body is byte-exact for 295 and the relocation set matches on 292, so exported and merged models keep rendering in-game.
+BFRES and BNSH now write relocation tables the game's own loader accepts, not merely tables that parse. Measured against 296 game BFRES pools, the container body is byte-exact for all 296 and 293 relocate the identical pointer slots, so exported and merged models keep rendering in-game.
 
 Dumping and rebuilding also preserves more of the emitter: `DepthMode`, `PassInfo`, `UnknownV36` and `Namev40` now reach the JSON, and the combiner is reconstructed from the file's vfx version instead of being guessed from the JSON. Both affect version 36 and above; a version 22 dump is unchanged.
 
