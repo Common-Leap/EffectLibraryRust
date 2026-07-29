@@ -1567,6 +1567,75 @@ pub enum EmitterCombinerVariant {
     V40(CombinedEmitterCombinerV40),
 }
 
+impl EmitterCombinerVariant {
+    /// Rebuild a combiner from its dumped JSON, picking the variant from the vfx version.
+    ///
+    /// The derived `#[serde(untagged)]` `Deserialize` cannot do this on its own: every field
+    /// `EmitterCombiner` declares also exists on `CombinedEmitterCombinerV40` under the same
+    /// name, unknown fields are ignored, and untagged tries the variants in declaration order,
+    /// so a v40 combiner always comes back as `Legacy` (or `V36` once the v50-only `Padding*`
+    /// fields are present). `EmitterData::write` then matches the variant against the version
+    /// and writes *nothing* when the two disagree, silently truncating the emitter. Selecting
+    /// on the version uses the same predicates as `EmitterData::read`/`write`, so the parsed
+    /// variant is the one the writer expects.
+    ///
+    /// Returns `Ok(None)` for versions that carry no combiner section (37..=40), leaving the
+    /// caller free to keep whatever it already had.
+    pub fn from_json_value(
+        value: &serde_json::Value,
+        version: u16,
+    ) -> std::io::Result<Option<Self>> {
+        fn parse<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> std::io::Result<T> {
+            T::deserialize(value).map_err(|err| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())
+            })
+        }
+
+        match Self::expected_kind(version) {
+            Some(CombinerKind::Legacy) => {
+                Ok(Some(EmitterCombinerVariant::Legacy(parse(value)?)))
+            }
+            Some(CombinerKind::V36) => Ok(Some(EmitterCombinerVariant::V36(parse(value)?))),
+            Some(CombinerKind::V40) => Ok(Some(EmitterCombinerVariant::V40(parse(value)?))),
+            None => Ok(None),
+        }
+    }
+
+    /// Which variant this version's binary layout uses, by the same predicates as
+    /// `EmitterData::read`/`write`. `None` for the 37..=40 gap, which carries no combiner.
+    fn expected_kind(version: u16) -> Option<CombinerKind> {
+        let has_lt_40 = version_check(Some((VersionCompare::Less, 40)), version);
+        let has_eq_36 = version_check(Some((VersionCompare::Equals, 36)), version);
+        let has_gt_40 = version_check(Some((VersionCompare::Greater, 40)), version);
+        let has_ge_36 = version_check(Some((VersionCompare::GreaterOrEqual, 36)), version);
+
+        if has_lt_40 && !has_ge_36 {
+            Some(CombinerKind::Legacy)
+        } else if has_eq_36 {
+            Some(CombinerKind::V36)
+        } else if has_gt_40 {
+            Some(CombinerKind::V40)
+        } else {
+            None
+        }
+    }
+
+    fn kind(&self) -> CombinerKind {
+        match self {
+            EmitterCombinerVariant::Legacy(_) => CombinerKind::Legacy,
+            EmitterCombinerVariant::V36(_) => CombinerKind::V36,
+            EmitterCombinerVariant::V40(_) => CombinerKind::V40,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CombinerKind {
+    Legacy,
+    V36,
+    V40,
+}
+
 // ─── ShaderRefInfo ─────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2270,6 +2339,40 @@ impl EmitterData {
     pub fn from_json(json: &str, version: u16) -> std::io::Result<Self> {
         let mut data: EmitterData = serde_json::from_str(json)
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
+
+        // `EmitterCombinerVariant` is untagged, so the derive above cannot tell the variants
+        // apart from the JSON alone and always settles on the earliest one that fits. Re-pick it
+        // from the version, which is what the writer keys off; see
+        // `EmitterCombinerVariant::from_json_value`.
+        //
+        // Only versions above 40 actually land on the wrong variant: below that the earliest
+        // fitting variant is already the right one. Checking first keeps the second parse off
+        // the common path instead of paying for it on every emitter.
+        let combiner_is_wrong = match (
+            data.combiner.as_ref(),
+            EmitterCombinerVariant::expected_kind(version),
+        ) {
+            (Some(current), Some(expected)) => current.kind() != expected,
+            _ => false,
+        };
+
+        if combiner_is_wrong {
+            #[derive(Deserialize)]
+            struct CombinerOnly {
+                #[serde(rename = "Combiner")]
+                combiner: Option<serde_json::Value>,
+            }
+
+            let raw: CombinerOnly = serde_json::from_str(json).map_err(|err| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())
+            })?;
+            if let Some(value) = raw.combiner.filter(|value| !value.is_null()) {
+                if let Some(combiner) = EmitterCombinerVariant::from_json_value(&value, version)? {
+                    data.combiner = Some(combiner);
+                }
+            }
+        }
+
         if version >= 40 {
             if data.namev40.is_none() {
                 data.namev40 = data.name.clone();
@@ -2366,6 +2469,116 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Build an emitter whose every binary field is zero, so the only thing a round-trip can
+    /// disturb is what the test deliberately puts in it.
+    fn zeroed_emitter_data(version: u16) -> EmitterData {
+        let mut cursor = std::io::Cursor::new(vec![0u8; 0x8000]);
+        EmitterData::read(&mut cursor, version).expect("read zeroed emitter data")
+    }
+
+    fn combiner_variant_name(combiner: &Option<EmitterCombinerVariant>) -> &'static str {
+        match combiner {
+            Some(EmitterCombinerVariant::Legacy(_)) => "Legacy",
+            Some(EmitterCombinerVariant::V36(_)) => "V36",
+            Some(EmitterCombinerVariant::V40(_)) => "V40",
+            None => "None",
+        }
+    }
+
+    /// `EmitterCombinerVariant` is `#[serde(untagged)]` and its variants share field names, so
+    /// serde used to reconstruct the wrong one and `write` then emitted no combiner at all.
+    #[test]
+    fn combiner_variant_survives_json_roundtrip() {
+        for (version, expected) in [(22u16, "Legacy"), (36, "V36"), (41, "V40"), (50, "V40")] {
+            let mut data = zeroed_emitter_data(version);
+
+            // Distinct non-zero values so a dropped or mis-parsed combiner shows up in the bytes.
+            match &mut data.combiner {
+                Some(EmitterCombinerVariant::Legacy(c)) => {
+                    c.color_combiner_process = 1;
+                    c.primitive_alpha_blend = 7;
+                    c.shader_type = 9;
+                }
+                Some(EmitterCombinerVariant::V36(c)) => {
+                    c.color_combiner_process = 1;
+                    c.primitive_alpha_blend = 7;
+                }
+                Some(EmitterCombinerVariant::V40(c)) => {
+                    c.color_combiner_process = 1;
+                    c.primitive_alpha_blend = 7;
+                    c.primitive_alpha_input_type = 15;
+                    if version >= 50 {
+                        c.padding = Some(-2);
+                        c.padding2_opt = Some(3);
+                        c.padding3 = Some(4);
+                    }
+                }
+                None => panic!("version {version} produced no combiner"),
+            }
+
+            assert_eq!(
+                combiner_variant_name(&data.combiner),
+                expected,
+                "version {version} read the wrong combiner variant"
+            );
+
+            let json = serde_json::to_string(&data).expect("serialize emitter data");
+            let restored = EmitterData::from_json(&json, version).expect("from_json");
+
+            assert_eq!(
+                combiner_variant_name(&restored.combiner),
+                expected,
+                "version {version} lost its combiner variant through JSON"
+            );
+            assert_eq!(
+                data.write(version).expect("write original"),
+                restored.write(version).expect("write restored"),
+                "version {version} write mismatch after JSON round-trip"
+            );
+        }
+    }
+
+    /// The serialized shape must not move: the dump has to stay byte-compatible with the
+    /// reference C# exporter, so only the deserialize side was allowed to change.
+    #[test]
+    fn combiner_serialized_shape_is_unchanged() {
+        let v40 = CombinedEmitterCombinerV40 {
+            color_combiner_process: 1,
+            alpha_combiner_process: 2,
+            texture1_color_blend: 3,
+            texture2_color_blend: 4,
+            primitive_color_blend: 5,
+            texture1_alpha_blend: 6,
+            texture2_alpha_blend: 7,
+            primitive_alpha_blend: 8,
+            tex_color0_input_type: 9,
+            tex_color1_input_type: 10,
+            tex_color2_input_type: 11,
+            tex_alpha0_input_type: 12,
+            tex_alpha1_input_type: 13,
+            tex_alpha2_input_type: 14,
+            primitive_color_input_type: 15,
+            primitive_alpha_input_type: 16,
+            shader_type: 17,
+            apply_alpha: 18,
+            is_distortion_by_camera_distance: 19,
+            padding1: 20,
+            padding2: 21,
+            padding: None,
+            padding2_opt: None,
+            padding3: None,
+        };
+        let value = serde_json::to_value(EmitterCombinerVariant::V40(v40)).unwrap();
+        assert_eq!(value["ColorCombinerProcess"], json!(1));
+        assert_eq!(value["PrimitiveAlphaInputType"], json!(16));
+        assert_eq!(value["ShaderType"], json!(17));
+        assert_eq!(value["padding1"], json!(20));
+        assert_eq!(value["padding2"], json!(21));
+        assert!(value.get("Padding").is_none());
+        assert!(value.get("Padding2").is_none());
+        assert!(value.get("Padding3").is_none());
     }
 
     #[test]
