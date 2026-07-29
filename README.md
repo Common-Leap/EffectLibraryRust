@@ -12,6 +12,8 @@ Rewritten effect assets are now accepted by the game's own loader, not merely re
 
 **BNSH relocation tables are derived from the file itself.** Each entry is taken from a position the writer actually stored a file offset at, so the runtime never rebases a slot that does not hold a pointer.
 
+**Dump and rebuild keeps more of the emitter.** `DepthMode`, `PassInfo`, `UnknownV36` and `Namev40` are now written to `EmitterData.json` and read back, so rebuilding no longer replaces them with empty strings and zero floats. The emitter combiner is also reconstructed against the file's vfx version rather than inferred from the JSON alone, which previously produced the wrong variant and dropped the combiner from the rebuilt emitter. Both affect effects at version 36 and above; the dump of a version 22 effect, which is what Super Smash Bros. Ultimate ships, is byte-for-byte what it was before.
+
 **Fidelity checks you can run on your own dump.** `crate/tests/bfres_corpus_fidelity.rs` compares body bytes, the GPU region through an export-and-merge cycle, and relocation sets across an entire `effect/` tree. Three containers are known to relocate a different slot set and are listed explicitly in the test, so any new gap is visible.
 
 **New public API:**
