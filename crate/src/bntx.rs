@@ -19,7 +19,9 @@ pub fn merge_texture_files(files: &[Vec<u8>]) -> io::Result<Vec<u8>> {
             Some(existing) => existing.textures.extend(file.textures),
         }
     }
-    merged.map(|file| file.write()).unwrap_or_else(|| Ok(Vec::new()))
+    merged
+        .map(|file| file.write())
+        .unwrap_or_else(|| Ok(Vec::new()))
 }
 
 /// Repopulate a Base.ptcl BNTX container from per-emitter exports (matches C# AddTexture + Save).
@@ -57,7 +59,11 @@ pub(crate) fn rebuild_from_base_and_textures(
     };
     file.textures.clear();
     for tex in exports {
-        if file.textures.iter().any(|existing| existing.name == tex.name) {
+        if file
+            .textures
+            .iter()
+            .any(|existing| existing.name == tex.name)
+        {
             continue;
         }
         file.textures.push(tex.clone());
@@ -110,6 +116,14 @@ pub fn export_single_texture(
     std::fs::write(output_path, out)
 }
 
+pub fn build_single_texture_bntx_public(
+    global_bntx: &[u8],
+    texture_index: usize,
+    texture_name: &str,
+) -> io::Result<Vec<u8>> {
+    build_single_texture_bntx(global_bntx, texture_index, texture_name)
+}
+
 pub(crate) fn build_single_texture_bntx(
     global_bntx: &[u8],
     texture_index: usize,
@@ -117,8 +131,7 @@ pub(crate) fn build_single_texture_bntx(
 ) -> io::Result<Vec<u8>> {
     let texture_table_offset = read_u64_at(global_bntx, 0x28)? as usize;
     let global_brtd_offset = read_u64_at(global_bntx, 0x30)? as usize;
-    let brti_offset =
-        read_u64_at(global_bntx, texture_table_offset + texture_index * 8)? as usize;
+    let brti_offset = read_u64_at(global_bntx, texture_table_offset + texture_index * 8)? as usize;
     let brti_metadata_size = read_u32_at(global_bntx, brti_offset + 8)? as usize;
     let mip_count = read_u16_at(global_bntx, brti_offset + 0x16)? as usize;
     let total_texture_size = read_u32_at(global_bntx, brti_offset + 0x50)? as usize;
@@ -142,10 +155,7 @@ pub(crate) fn build_single_texture_bntx(
 
     let mut mip_offsets = Vec::with_capacity(mip_count);
     for i in 0..mip_count {
-        mip_offsets.push(read_u64_at(
-            global_bntx,
-            global_image_table_offset + i * 8,
-        )?);
+        mip_offsets.push(read_u64_at(global_bntx, global_image_table_offset + i * 8)?);
     }
 
     let global_brtd_payload_start = global_brtd_offset + 0x10;
@@ -153,7 +163,8 @@ pub(crate) fn build_single_texture_bntx(
         .first()
         .copied()
         .unwrap_or(global_brtd_payload_start as u64)
-        .saturating_sub(global_brtd_payload_start as u64) as usize;
+        .saturating_sub(global_brtd_payload_start as u64)
+        as usize;
     let payload_start = global_brtd_payload_start + first_mip_relative_offset;
     let payload_end = payload_start + total_texture_size;
     let payload = global_bntx
@@ -198,7 +209,11 @@ pub(crate) fn build_single_texture_bntx(
         (brti_offset_new - string_section_offset) as u32,
     );
     write_u32_at(&mut out, string_section_offset + 0x10, 1);
-    write_u32_at(&mut out, string_section_offset + 0x14, string_data_offset as u32);
+    write_u32_at(
+        &mut out,
+        string_section_offset + 0x14,
+        string_data_offset as u32,
+    );
     write_u16_at(&mut out, string_data_offset, texture_name.len() as u16);
     out[string_data_offset + 2..string_data_offset + 2 + texture_name.len()]
         .copy_from_slice(texture_name.as_bytes());
@@ -208,7 +223,11 @@ pub(crate) fn build_single_texture_bntx(
     write_u32_at(&mut out, dict_offset + 0x08, u32::MAX);
     write_u16_at(&mut out, dict_offset + 0x0C, 1);
     write_u16_at(&mut out, dict_offset + 0x0E, 0);
-    write_u64_at(&mut out, dict_offset + 0x10, (string_data_offset - 4) as u64);
+    write_u64_at(
+        &mut out,
+        dict_offset + 0x10,
+        (string_data_offset - 4) as u64,
+    );
     write_u32_at(&mut out, dict_offset + 0x18, dict_ref_bit);
     write_u16_at(&mut out, dict_offset + 0x1C, 0);
     out[dict_offset + 0x1E] = 1;
@@ -221,10 +240,22 @@ pub(crate) fn build_single_texture_bntx(
     write_u32_at(&mut out, brti_offset_new + 0x08, brti_section_size as u32);
     write_u64_at(&mut out, brti_offset_new + 0x60, string_data_offset as u64);
     write_u64_at(&mut out, brti_offset_new + 0x68, 0x20);
-    write_u64_at(&mut out, brti_offset_new + 0x70, image_table_offset_new as u64);
+    write_u64_at(
+        &mut out,
+        brti_offset_new + 0x70,
+        image_table_offset_new as u64,
+    );
     write_u64_at(&mut out, brti_offset_new + 0x78, 0);
-    write_u64_at(&mut out, brti_offset_new + 0x80, runtime_block_1_offset as u64);
-    write_u64_at(&mut out, brti_offset_new + 0x88, runtime_block_2_offset as u64);
+    write_u64_at(
+        &mut out,
+        brti_offset_new + 0x80,
+        runtime_block_1_offset as u64,
+    );
+    write_u64_at(
+        &mut out,
+        brti_offset_new + 0x88,
+        runtime_block_2_offset as u64,
+    );
     write_u64_at(&mut out, brti_offset_new + 0x90, 0);
     write_u64_at(&mut out, brti_offset_new + 0x98, 0);
 
@@ -375,8 +406,7 @@ impl BntxFile {
 
         let mut textures = Vec::with_capacity(texture_count);
         for i in 0..texture_count {
-            let brti_offset =
-                read_u64_at(data, texture_array_offset + i * 8)? as usize;
+            let brti_offset = read_u64_at(data, texture_array_offset + i * 8)? as usize;
             textures.push(load_texture(data, brti_offset, brtd_offset)?);
         }
 
@@ -456,19 +486,18 @@ impl BntxFile {
             &mut writer,
             &mut strings,
             &mut rlt,
-            &self.textures.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            &self
+                .textures
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
         );
 
         writer.align_bytes(8);
         let mut mip_placeholder_positions = Vec::new();
         for (idx, tex) in self.textures.iter().enumerate() {
             writer.write_offset(texture_ptr_positions[idx]);
-            let (_, placeholders) = save_texture(
-                &mut writer,
-                &mut strings,
-                &mut rlt,
-                tex,
-            )?;
+            let (_, placeholders) = save_texture(&mut writer, &mut strings, &mut rlt, tex)?;
             mip_placeholder_positions.extend(placeholders);
         }
 
@@ -529,8 +558,12 @@ fn load_texture(data: &[u8], brti_offset: usize, brtd_offset: usize) -> io::Resu
     }
 
     let brtd_payload_start = brtd_offset + 0x10;
-    let first_mip = mip_offsets.first().copied().unwrap_or(brtd_payload_start as u64);
-    let payload_start = brtd_payload_start + first_mip.saturating_sub(brtd_payload_start as u64) as usize;
+    let first_mip = mip_offsets
+        .first()
+        .copied()
+        .unwrap_or(brtd_payload_start as u64);
+    let payload_start =
+        brtd_payload_start + first_mip.saturating_sub(brtd_payload_start as u64) as usize;
     let payload_end = payload_start + image_size as usize;
     let payload = data
         .get(payload_start..payload_end)
@@ -627,13 +660,7 @@ fn save_texture(
     rlt.save_entry(brti_start + 0x78, 1, 1, 0, SECTION1);
     rlt.save_entry(brti_start + 0x80, 2, 1, 0, SECTION1);
     rlt.save_entry(brti_start + 0x98, 1, 1, 0, SECTION1);
-    rlt.save_entry(
-        image_table,
-        tex.mip_count as u32,
-        1,
-        0,
-        SECTION2,
-    );
+    rlt.save_entry(image_table, tex.mip_count as u32, 1, 0, SECTION2);
 
     let mut placeholders = Vec::with_capacity(tex.mip_count as usize);
     for i in 0..tex.mip_count as usize {
@@ -655,10 +682,7 @@ fn write_texture_block(
     for tex in textures {
         let block_offset = writer.position();
         for offset in &tex.mip_offsets {
-            writer.patch_u64(
-                mip_placeholders[mip_idx],
-                block_offset as u64 + *offset,
-            );
+            writer.patch_u64(mip_placeholders[mip_idx], block_offset as u64 + *offset);
             mip_idx += 1;
         }
         writer.write_bytes(&tex.payload);
@@ -944,11 +968,7 @@ impl StringTable {
         self.file_name = file_name.to_string();
         let mut sorted: Vec<String> = string_table_order
             .iter()
-            .filter(|s| {
-                s.is_empty()
-                    || **s == file_name
-                    || textures.iter().any(|t| &t.name == *s)
-            })
+            .filter(|s| s.is_empty() || **s == file_name || textures.iter().any(|t| &t.name == *s))
             .cloned()
             .collect();
         for tex in textures {
@@ -1083,7 +1103,13 @@ fn generate_dict_nodes(keys: &[&str]) -> Vec<DictNode> {
 
     for key in keys {
         let data = BigUint::from_bytes_be(key.as_bytes());
-        insert_dict_node(&mut tree_nodes, &mut entry_order, &mut entry_indexes, key, data);
+        insert_dict_node(
+            &mut tree_nodes,
+            &mut entry_order,
+            &mut entry_indexes,
+            key,
+            data,
+        );
     }
 
     let mut nodes = vec![
@@ -1200,7 +1226,11 @@ fn search_node(tree_nodes: &[DictTreeNode], data: &BigUint, previous: bool) -> u
             break;
         }
     }
-    if previous { last } else { node }
+    if previous {
+        last
+    } else {
+        node
+    }
 }
 
 fn bit_at(data: &BigUint, bit_index: i32) -> usize {
@@ -1208,7 +1238,11 @@ fn bit_at(data: &BigUint, bit_index: i32) -> usize {
         return 0;
     }
     let mask = (data >> bit_index as usize) & BigUint::from(1u8);
-    if mask == BigUint::from(0u8) { 0 } else { 1 }
+    if mask == BigUint::from(0u8) {
+        0
+    } else {
+        1
+    }
 }
 
 fn first_one_bit(data: &BigUint) -> i32 {
@@ -1233,7 +1267,11 @@ fn bit_mismatch(left: &BigUint, right: &BigUint) -> i32 {
 
 fn bit_length(data: &BigUint) -> i32 {
     let bits = data.bits();
-    if bits == 0 { 1 } else { bits as i32 }
+    if bits == 0 {
+        1
+    } else {
+        bits as i32
+    }
 }
 
 fn compact_bit_index(bit_index: i32) -> u32 {
@@ -1350,8 +1388,14 @@ mod tests {
 
     #[test]
     fn test_compute_single_entry_dict_ref_bit() {
-        assert_eq!(compute_single_entry_dict_ref_bit("ef_mario_localcoin00_nor"), 1);
-        assert_eq!(compute_single_entry_dict_ref_bit("ef_cmn_bomb_indirect00"), 4);
+        assert_eq!(
+            compute_single_entry_dict_ref_bit("ef_mario_localcoin00_nor"),
+            1
+        );
+        assert_eq!(
+            compute_single_entry_dict_ref_bit("ef_cmn_bomb_indirect00"),
+            4
+        );
         assert_eq!(compute_single_entry_dict_ref_bit("ef_cmn_cloud01"), 0);
     }
 }

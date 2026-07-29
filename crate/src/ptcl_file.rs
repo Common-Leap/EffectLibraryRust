@@ -103,6 +103,16 @@ pub struct PrimitiveInfo {
     pub section_offset: u64,
     #[serde(skip)]
     pub desc_table_magic: [u8; 4],
+    /// Write `binary_data` back out verbatim instead of re-encoding it through
+    /// [`crate::bfres::ResFile::canonicalize`].
+    ///
+    /// Off by default, and normally best left that way: canonicalizing produces the layout
+    /// the game itself writes (see the corpus fidelity tests), so it is the safer output for
+    /// a pool that has been edited at all. Turn it on when a caller has a container it must
+    /// ship byte-for-byte — one this crate does not model fully, say — and accepts that no
+    /// structural edit to the pool will be reflected.
+    #[serde(skip)]
+    pub preserve_binary_data: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -276,7 +286,10 @@ fn csharp_descriptor_name_order(left: &str, right: &str) -> std::cmp::Ordering {
 }
 
 fn write_section_header(output: &mut Vec<u8>, magic: &str) -> usize {
-    write_section_header_magic(output, magic.as_bytes().try_into().expect("four-byte magic"))
+    write_section_header_magic(
+        output,
+        magic.as_bytes().try_into().expect("four-byte magic"),
+    )
 }
 
 fn write_section_header_magic(output: &mut Vec<u8>, magic: [u8; 4]) -> usize {
@@ -298,7 +311,11 @@ fn patch_section_size(output: &mut [u8], section_start: usize, size: u32) {
 }
 
 fn patch_child_offset(output: &mut [u8], section_start: usize, child_start: usize) {
-    write_u32_at(output, section_start + 8, (child_start - section_start) as u32);
+    write_u32_at(
+        output,
+        section_start + 8,
+        (child_start - section_start) as u32,
+    );
 }
 
 fn patch_next_offset(output: &mut [u8], section_start: usize, next_start: Option<usize>) {
@@ -309,11 +326,19 @@ fn patch_next_offset(output: &mut [u8], section_start: usize, next_start: Option
 }
 
 fn patch_attr_offset(output: &mut [u8], section_start: usize, attr_start: usize) {
-    write_u32_at(output, section_start + 16, (attr_start - section_start) as u32);
+    write_u32_at(
+        output,
+        section_start + 16,
+        (attr_start - section_start) as u32,
+    );
 }
 
 fn patch_binary_offset(output: &mut [u8], section_start: usize, binary_start: usize) {
-    write_u32_at(output, section_start + 20, (binary_start - section_start) as u32);
+    write_u32_at(
+        output,
+        section_start + 20,
+        (binary_start - section_start) as u32,
+    );
 }
 
 fn patch_children_count(output: &mut [u8], section_start: usize, count: u16) {
@@ -342,7 +367,14 @@ fn write_primitive_desc_binary(descriptors: &[PrimitiveDescriptor]) -> Vec<u8> {
     let mut output = Vec::new();
     for (idx, descriptor) in descriptors.iter().enumerate() {
         output.extend_from_slice(&descriptor.id.to_le_bytes());
-        output.extend_from_slice(&(if idx + 1 == descriptors.len() { 0 } else { 24u32 }).to_le_bytes());
+        output.extend_from_slice(
+            &(if idx + 1 == descriptors.len() {
+                0
+            } else {
+                24u32
+            })
+            .to_le_bytes(),
+        );
         output.extend_from_slice(&8u32.to_le_bytes());
         output.push(descriptor.position_index as u8);
         output.push(descriptor.normal_index as u8);
@@ -385,7 +417,9 @@ fn parse_texture_desc_table<R: Read + Seek>(
     Ok((descriptors, desc_table_magic))
 }
 
-fn parse_primitive_desc_table<R: Read + Seek>(reader: &mut R) -> io::Result<(Vec<PrimitiveDescriptor>, [u8; 4])> {
+fn parse_primitive_desc_table<R: Read + Seek>(
+    reader: &mut R,
+) -> io::Result<(Vec<PrimitiveDescriptor>, [u8; 4])> {
     let (header, start) = SectionHeader::read(reader)?;
     let desc_table_magic = desc_table_magic_bytes(&header.magic)?;
     if header.binary_offset == NONE_U32 {
@@ -432,7 +466,9 @@ fn parse_texture_info<R: Read + Seek>(
     ptcl_header: &BinaryHeader,
 ) -> io::Result<TextureInfo> {
     let (descriptors, desc_table_magic) = if header.children_offset != NONE_U32 {
-        reader.seek(SeekFrom::Start(section_start + header.children_offset as u64))?;
+        reader.seek(SeekFrom::Start(
+            section_start + header.children_offset as u64,
+        ))?;
         parse_texture_desc_table(reader, ptcl_header)?
     } else {
         (Vec::new(), *b"GTNT")
@@ -466,13 +502,17 @@ fn parse_shader_info<R: Read + Seek>(
     };
 
     let (compute_binary, compute_section_offset) = if header.children_offset != NONE_U32 {
-        reader.seek(SeekFrom::Start(section_start + header.children_offset as u64))?;
+        reader.seek(SeekFrom::Start(
+            section_start + header.children_offset as u64,
+        ))?;
         let (compute_header, compute_start) = SectionHeader::read(reader)?;
         if compute_header.magic != "GRSC" {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "expected GRSC"));
         }
         let binary = if compute_header.binary_offset != NONE_U32 && compute_header.size > 0 {
-            reader.seek(SeekFrom::Start(compute_start + compute_header.binary_offset as u64))?;
+            reader.seek(SeekFrom::Start(
+                compute_start + compute_header.binary_offset as u64,
+            ))?;
             Some(reader.read_bytes(compute_header.size as usize)?)
         } else {
             None
@@ -497,7 +537,9 @@ fn parse_primitive_info<R: Read + Seek>(
     section_start: u64,
 ) -> io::Result<PrimitiveInfo> {
     let (descriptors, desc_table_magic) = if header.children_offset != NONE_U32 {
-        reader.seek(SeekFrom::Start(section_start + header.children_offset as u64))?;
+        reader.seek(SeekFrom::Start(
+            section_start + header.children_offset as u64,
+        ))?;
         parse_primitive_desc_table(reader)?
     } else if header.children_count >= 1 {
         // C# skips PrimDescTable.Read when ChildrenOffset is unset but still writes an
@@ -519,6 +561,7 @@ fn parse_primitive_info<R: Read + Seek>(
         binary_data,
         section_offset: section_start,
         desc_table_magic,
+        preserve_binary_data: false,
     })
 }
 
@@ -532,21 +575,28 @@ fn parse_primitive_list<R: Read + Seek>(
         return Ok(primitives);
     }
 
-    reader.seek(SeekFrom::Start(section_start + header.children_offset as u64))?;
+    reader.seek(SeekFrom::Start(
+        section_start + header.children_offset as u64,
+    ))?;
     for idx in 0..header.children_count as usize {
         let (child_header, child_start) = SectionHeader::read(reader)?;
         if child_header.magic != "PRIM" {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "expected PRIM"));
         }
         let raw_binary = if child_header.binary_offset != NONE_U32 && child_header.size > 0 {
-            reader.seek(SeekFrom::Start(child_start + child_header.binary_offset as u64))?;
+            reader.seek(SeekFrom::Start(
+                child_start + child_header.binary_offset as u64,
+            ))?;
             reader.read_bytes(child_header.size as usize)?
         } else {
             Vec::new()
         };
         primitives.push(RawPrimitiveSection { raw_binary });
-        if idx + 1 < header.children_count as usize && child_header.next_section_offset != NONE_U32 {
-            reader.seek(SeekFrom::Start(child_start + child_header.next_section_offset as u64))?;
+        if idx + 1 < header.children_count as usize && child_header.next_section_offset != NONE_U32
+        {
+            reader.seek(SeekFrom::Start(
+                child_start + child_header.next_section_offset as u64,
+            ))?;
         }
     }
     Ok(primitives)
@@ -621,8 +671,12 @@ fn parse_emitter<R: Read + Seek>(
             let (mut child, child_header, child_start) = parse_emitter(reader, ptcl_header)?;
             child.data.order = idx;
             children.push(child);
-            if idx + 1 < header.children_count as usize && child_header.next_section_offset != NONE_U32 {
-                reader.seek(SeekFrom::Start(child_start + child_header.next_section_offset as u64))?;
+            if idx + 1 < header.children_count as usize
+                && child_header.next_section_offset != NONE_U32
+            {
+                reader.seek(SeekFrom::Start(
+                    child_start + child_header.next_section_offset as u64,
+                ))?;
             }
         }
     }
@@ -656,12 +710,24 @@ fn parse_emitter_set<R: Read + Seek>(
     let _zero0 = reader.read_u32_le()?;
     let _zero1 = reader.read_u32_le()?;
     let _zero2 = reader.read_u32_le()?;
-    let unknown1 = (ptcl_header.vfx_version >= 0x16).then(|| reader.read_u32_le()).transpose()?;
-    let unknown2 = (ptcl_header.vfx_version >= 0x16).then(|| reader.read_u32_le()).transpose()?;
-    let unknown3 = (ptcl_header.vfx_version >= 0x24).then(|| reader.read_u32_le()).transpose()?;
-    let unknown4 = (ptcl_header.vfx_version >= 0x24).then(|| reader.read_u32_le()).transpose()?;
-    let unknown5 = (ptcl_header.vfx_version >= 0x24).then(|| reader.read_u32_le()).transpose()?;
-    let unknown6 = (ptcl_header.vfx_version >= 0x24).then(|| reader.read_u32_le()).transpose()?;
+    let unknown1 = (ptcl_header.vfx_version >= 0x16)
+        .then(|| reader.read_u32_le())
+        .transpose()?;
+    let unknown2 = (ptcl_header.vfx_version >= 0x16)
+        .then(|| reader.read_u32_le())
+        .transpose()?;
+    let unknown3 = (ptcl_header.vfx_version >= 0x24)
+        .then(|| reader.read_u32_le())
+        .transpose()?;
+    let unknown4 = (ptcl_header.vfx_version >= 0x24)
+        .then(|| reader.read_u32_le())
+        .transpose()?;
+    let unknown5 = (ptcl_header.vfx_version >= 0x24)
+        .then(|| reader.read_u32_le())
+        .transpose()?;
+    let unknown6 = (ptcl_header.vfx_version >= 0x24)
+        .then(|| reader.read_u32_le())
+        .transpose()?;
 
     let mut emitters = Vec::new();
     if header.children_offset != NONE_U32 && header.children_count > 0 {
@@ -670,7 +736,9 @@ fn parse_emitter_set<R: Read + Seek>(
             let (mut emitter, emitter_header, emitter_start) = parse_emitter(reader, ptcl_header)?;
             emitter.data.order = idx;
             emitters.push(emitter);
-            if idx + 1 < header.children_count as usize && emitter_header.next_section_offset != NONE_U32 {
+            if idx + 1 < header.children_count as usize
+                && emitter_header.next_section_offset != NONE_U32
+            {
                 reader.seek(SeekFrom::Start(
                     emitter_start + emitter_header.next_section_offset as u64,
                 ))?;
@@ -705,19 +773,27 @@ fn parse_emitter_list<R: Read + Seek>(
         return Ok(EmitterList { emitter_sets });
     }
 
-    reader.seek(SeekFrom::Start(section_start + header.children_offset as u64))?;
+    reader.seek(SeekFrom::Start(
+        section_start + header.children_offset as u64,
+    ))?;
     for idx in 0..header.children_count as usize {
         let (emitter_set, set_header, set_start) = parse_emitter_set(reader, ptcl_header)?;
         emitter_sets.push(emitter_set);
         if idx + 1 < header.children_count as usize && set_header.next_section_offset != NONE_U32 {
-            reader.seek(SeekFrom::Start(set_start + set_header.next_section_offset as u64))?;
+            reader.seek(SeekFrom::Start(
+                set_start + set_header.next_section_offset as u64,
+            ))?;
         }
     }
 
     Ok(EmitterList { emitter_sets })
 }
 
-fn serialize_subsection(output: &mut Vec<u8>, subsection: &EmitterSubSection, is_last: bool) -> usize {
+fn serialize_subsection(
+    output: &mut Vec<u8>,
+    subsection: &EmitterSubSection,
+    is_last: bool,
+) -> usize {
     let start = write_section_header(output, &subsection.magic);
     let binary_start = output.len();
     patch_binary_offset(output, start, binary_start);
@@ -730,7 +806,12 @@ fn serialize_subsection(output: &mut Vec<u8>, subsection: &EmitterSubSection, is
     start
 }
 
-fn serialize_emitter(output: &mut Vec<u8>, emitter: &Emitter, vfx_version: u16, is_last: bool) -> usize {
+fn serialize_emitter(
+    output: &mut Vec<u8>,
+    emitter: &Emitter,
+    vfx_version: u16,
+    is_last: bool,
+) -> usize {
     let start = write_section_header(output, "EMTR");
     patch_children_count(output, start, emitter.children.len() as u16);
 
@@ -746,7 +827,11 @@ fn serialize_emitter(output: &mut Vec<u8>, emitter: &Emitter, vfx_version: u16, 
                 output.extend_from_slice(emitter.binary_data.as_ref().unwrap());
             }
             Err(err) => {
-                eprintln!("failed to serialize emitter {:?}: {}", emitter.data.display_name(), err);
+                eprintln!(
+                    "failed to serialize emitter {:?}: {}",
+                    emitter.data.display_name(),
+                    err
+                );
             }
         }
     }
@@ -768,7 +853,12 @@ fn serialize_emitter(output: &mut Vec<u8>, emitter: &Emitter, vfx_version: u16, 
         let child_start = output.len();
         patch_child_offset(output, start, child_start);
         for (idx, child) in emitter.children.iter().enumerate() {
-            serialize_emitter(output, child, vfx_version, idx + 1 == emitter.children.len());
+            serialize_emitter(
+                output,
+                child,
+                vfx_version,
+                idx + 1 == emitter.children.len(),
+            );
         }
     }
 
@@ -778,7 +868,12 @@ fn serialize_emitter(output: &mut Vec<u8>, emitter: &Emitter, vfx_version: u16, 
     start
 }
 
-fn serialize_emitter_set(output: &mut Vec<u8>, emitter_set: &EmitterSet, vfx_version: u16, is_last: bool) -> usize {
+fn serialize_emitter_set(
+    output: &mut Vec<u8>,
+    emitter_set: &EmitterSet,
+    vfx_version: u16,
+    is_last: bool,
+) -> usize {
     let start = write_section_header(output, "ESET");
     patch_children_count(output, start, emitter_set.emitters.len() as u16);
 
@@ -816,7 +911,12 @@ fn serialize_emitter_set(output: &mut Vec<u8>, emitter_set: &EmitterSet, vfx_ver
     let child_start = output.len();
     patch_child_offset(output, start, child_start);
     for (idx, emitter) in emitter_set.emitters.iter().enumerate() {
-        serialize_emitter(output, emitter, vfx_version, idx + 1 == emitter_set.emitters.len());
+        serialize_emitter(
+            output,
+            emitter,
+            vfx_version,
+            idx + 1 == emitter_set.emitters.len(),
+        );
     }
 
     let section_size = (output.len() - start) as u32;
@@ -834,7 +934,12 @@ fn serialize_emitter_list_section(output: &mut Vec<u8>, ptcl: &PtclFile, is_last
     patch_child_offset(output, start, child_start);
     patch_binary_offset(output, start, child_start);
     for (idx, emitter_set) in ptcl.emitter_list.emitter_sets.iter().enumerate() {
-        serialize_emitter_set(output, emitter_set, ptcl.vfx_version, idx + 1 == ptcl.emitter_list.emitter_sets.len());
+        serialize_emitter_set(
+            output,
+            emitter_set,
+            ptcl.vfx_version,
+            idx + 1 == ptcl.emitter_list.emitter_sets.len(),
+        );
     }
     let section_size = (output.len() - start) as u32;
     patch_section_size(output, start, section_size);
@@ -844,7 +949,11 @@ fn serialize_emitter_list_section(output: &mut Vec<u8>, ptcl: &PtclFile, is_last
     start
 }
 
-fn serialize_texture_info_section(output: &mut Vec<u8>, texture_info: &TextureInfo, is_last: bool) -> usize {
+fn serialize_texture_info_section(
+    output: &mut Vec<u8>,
+    texture_info: &TextureInfo,
+    is_last: bool,
+) -> usize {
     let start = write_section_header(output, "GRTF");
     patch_children_count(output, start, 1);
     let child_start = output.len();
@@ -855,7 +964,10 @@ fn serialize_texture_info_section(output: &mut Vec<u8>, texture_info: &TextureIn
 
     let gtnt_start = write_section_header_magic(
         output,
-        desc_table_magic_for_export(texture_info.descriptors.is_empty(), texture_info.desc_table_magic),
+        desc_table_magic_for_export(
+            texture_info.descriptors.is_empty(),
+            texture_info.desc_table_magic,
+        ),
     );
     let gtnt_binary = write_texture_desc_binary(&descriptors);
     patch_section_size(output, gtnt_start, gtnt_binary.len() as u32);
@@ -885,7 +997,11 @@ fn serialize_texture_info_section(output: &mut Vec<u8>, texture_info: &TextureIn
     start
 }
 
-fn serialize_primitive_list_section(output: &mut Vec<u8>, primitives: &[RawPrimitiveSection], is_last: bool) -> usize {
+fn serialize_primitive_list_section(
+    output: &mut Vec<u8>,
+    primitives: &[RawPrimitiveSection],
+    is_last: bool,
+) -> usize {
     let start = write_section_header(output, "PRMA");
     patch_children_count(output, start, primitives.len() as u16);
     if !primitives.is_empty() {
@@ -900,11 +1016,7 @@ fn serialize_primitive_list_section(output: &mut Vec<u8>, primitives: &[RawPrimi
             patch_section_size(output, prim_start, primitive.raw_binary.len() as u32);
             align_vec(output, 4, 0);
             let next_start = (idx + 1 != primitives.len()).then_some(output.len());
-            patch_next_offset(
-                output,
-                prim_start,
-                next_start,
-            );
+            patch_next_offset(output, prim_start, next_start);
         }
     }
     let section_size = (output.len() - start - SECTION_HEADER_SIZE) as u32;
@@ -915,7 +1027,11 @@ fn serialize_primitive_list_section(output: &mut Vec<u8>, primitives: &[RawPrimi
     start
 }
 
-fn serialize_primitive_info_section(output: &mut Vec<u8>, primitive_info: &PrimitiveInfo, is_last: bool) -> usize {
+fn serialize_primitive_info_section(
+    output: &mut Vec<u8>,
+    primitive_info: &PrimitiveInfo,
+    is_last: bool,
+) -> usize {
     let start = write_section_header(output, "G3PR");
     patch_children_count(output, start, 1);
     let child_start = output.len();
@@ -923,7 +1039,10 @@ fn serialize_primitive_info_section(output: &mut Vec<u8>, primitive_info: &Primi
 
     let g3nt_start = write_section_header_magic(
         output,
-        desc_table_magic_for_export(primitive_info.descriptors.is_empty(), primitive_info.desc_table_magic),
+        desc_table_magic_for_export(
+            primitive_info.descriptors.is_empty(),
+            primitive_info.desc_table_magic,
+        ),
     );
     let g3nt_binary = write_primitive_desc_binary(&primitive_info.descriptors);
     patch_section_size(output, g3nt_start, g3nt_binary.len() as u32);
@@ -936,13 +1055,17 @@ fn serialize_primitive_info_section(output: &mut Vec<u8>, primitive_info: &Primi
 
     if let Some(binary_data) = &primitive_info.binary_data {
         if !binary_data.is_empty() {
-            let canonical = crate::bfres::ResFile::canonicalize(binary_data)
-                .unwrap_or_else(|_| binary_data.clone());
+            let serialized = if primitive_info.preserve_binary_data {
+                binary_data.clone()
+            } else {
+                crate::bfres::ResFile::canonicalize(binary_data)
+                    .unwrap_or_else(|_| binary_data.clone())
+            };
             align_vec(output, 4096, 0);
             let binary_start = output.len();
             patch_binary_offset(output, start, binary_start);
-            patch_section_size(output, start, canonical.len() as u32);
-            output.extend_from_slice(&canonical);
+            patch_section_size(output, start, serialized.len() as u32);
+            output.extend_from_slice(&serialized);
         }
     }
 
@@ -951,7 +1074,11 @@ fn serialize_primitive_info_section(output: &mut Vec<u8>, primitive_info: &Primi
     start
 }
 
-fn serialize_shader_info_section(output: &mut Vec<u8>, shader_info: &ShaderInfo, is_last: bool) -> usize {
+fn serialize_shader_info_section(
+    output: &mut Vec<u8>,
+    shader_info: &ShaderInfo,
+    is_last: bool,
+) -> usize {
     let start = write_section_header(output, "GRSN");
     let mut grsc_start = None;
 
@@ -965,7 +1092,8 @@ fn serialize_shader_info_section(output: &mut Vec<u8>, shader_info: &ShaderInfo,
 
     if let Some(binary_data) = &shader_info.binary_data {
         if !binary_data.is_empty() {
-            let canonical = crate::bnsh::canonicalize(binary_data).unwrap_or_else(|_| binary_data.clone());
+            let canonical =
+                crate::bnsh::canonicalize(binary_data).unwrap_or_else(|_| binary_data.clone());
             align_vec(output, 4096, 0);
             let binary_start = output.len();
             patch_binary_offset(output, start, binary_start);
@@ -974,8 +1102,11 @@ fn serialize_shader_info_section(output: &mut Vec<u8>, shader_info: &ShaderInfo,
         }
     }
 
-    if let (Some(section_start), Some(compute_binary)) = (grsc_start, shader_info.compute_binary.as_ref()) {
-        let canonical = crate::bnsh::canonicalize(compute_binary).unwrap_or_else(|_| compute_binary.clone());
+    if let (Some(section_start), Some(compute_binary)) =
+        (grsc_start, shader_info.compute_binary.as_ref())
+    {
+        let canonical =
+            crate::bnsh::canonicalize(compute_binary).unwrap_or_else(|_| compute_binary.clone());
         align_vec(output, 4096, 0);
         let binary_start = output.len();
         patch_binary_offset(output, section_start, binary_start);
@@ -1051,7 +1182,9 @@ impl PtclFile {
             .iter()
             .enumerate()
             .filter_map(|(idx, section)| match section {
-                TopLevelSection::EmitterList if !self.emitter_list.emitter_sets.is_empty() => Some(idx),
+                TopLevelSection::EmitterList if !self.emitter_list.emitter_sets.is_empty() => {
+                    Some(idx)
+                }
                 TopLevelSection::TextureInfo if self.texture_info.is_some() => Some(idx),
                 TopLevelSection::PrimitiveList => Some(idx),
                 TopLevelSection::PrimitiveInfo if self.primitive_info.is_some() => Some(idx),
@@ -1068,16 +1201,32 @@ impl PtclFile {
                     serialize_emitter_list_section(&mut output, self, is_last);
                 }
                 TopLevelSection::TextureInfo => {
-                    serialize_texture_info_section(&mut output, self.texture_info.as_ref().unwrap(), is_last);
+                    serialize_texture_info_section(
+                        &mut output,
+                        self.texture_info.as_ref().unwrap(),
+                        is_last,
+                    );
                 }
                 TopLevelSection::PrimitiveList => {
-                    serialize_primitive_list_section(&mut output, &self.primitive_list_sections, is_last);
+                    serialize_primitive_list_section(
+                        &mut output,
+                        &self.primitive_list_sections,
+                        is_last,
+                    );
                 }
                 TopLevelSection::PrimitiveInfo => {
-                    serialize_primitive_info_section(&mut output, self.primitive_info.as_ref().unwrap(), is_last);
+                    serialize_primitive_info_section(
+                        &mut output,
+                        self.primitive_info.as_ref().unwrap(),
+                        is_last,
+                    );
                 }
                 TopLevelSection::ShaderInfo => {
-                    serialize_shader_info_section(&mut output, self.shader_info.as_ref().unwrap(), is_last);
+                    serialize_shader_info_section(
+                        &mut output,
+                        self.shader_info.as_ref().unwrap(),
+                        is_last,
+                    );
                 }
                 TopLevelSection::Raw(bytes) => {
                     let start = output.len();
@@ -1143,7 +1292,9 @@ impl PtclFile {
         let mut cursor = Cursor::new(&base_bytes);
         cursor.seek(SeekFrom::Start(header.block_offset as u64))?;
 
-        let mut emitter_list = EmitterList { emitter_sets: Vec::new() };
+        let mut emitter_list = EmitterList {
+            emitter_sets: Vec::new(),
+        };
         let mut texture_info = None;
         let mut primitive_info = None;
         let mut shader_info = None;
@@ -1167,17 +1318,27 @@ impl PtclFile {
                 }
                 "GRTF" => {
                     let (header_again, start_again) = SectionHeader::read(&mut cursor)?;
-                    texture_info = Some(parse_texture_info(&mut cursor, &header_again, start_again, &header)?);
+                    texture_info = Some(parse_texture_info(
+                        &mut cursor,
+                        &header_again,
+                        start_again,
+                        &header,
+                    )?);
                     section_order.push(TopLevelSection::TextureInfo);
                 }
                 "PRMA" => {
                     let (header_again, start_again) = SectionHeader::read(&mut cursor)?;
-                    primitive_list_sections = parse_primitive_list(&mut cursor, &header_again, start_again)?;
+                    primitive_list_sections =
+                        parse_primitive_list(&mut cursor, &header_again, start_again)?;
                     section_order.push(TopLevelSection::PrimitiveList);
                 }
                 "G3PR" => {
                     let (header_again, start_again) = SectionHeader::read(&mut cursor)?;
-                    primitive_info = Some(parse_primitive_info(&mut cursor, &header_again, start_again)?);
+                    primitive_info = Some(parse_primitive_info(
+                        &mut cursor,
+                        &header_again,
+                        start_again,
+                    )?);
                     section_order.push(TopLevelSection::PrimitiveInfo);
                 }
                 "GRSN" => {

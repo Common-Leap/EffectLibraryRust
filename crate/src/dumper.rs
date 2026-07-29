@@ -64,14 +64,12 @@ impl ResourceCache {
         id: u64,
     ) -> Option<&Vec<u8>> {
         if !self.bfres.contains_key(&id) {
-            let model_index = crate::bfres::descriptor_index_for_id(&primitive_info.descriptors, id)?;
+            let model_index =
+                crate::bfres::descriptor_index_for_id(&primitive_info.descriptors, id)?;
             let source = primitive_info.binary_data.as_ref()?;
-            let data = crate::bfres::export_single_model_with_session(
-                bfres_session,
-                source,
-                model_index,
-            )
-            .ok()?;
+            let data =
+                crate::bfres::export_single_model_with_session(bfres_session, source, model_index)
+                    .ok()?;
             self.bfres.insert(id, data);
         }
         self.bfres.get(&id)
@@ -322,9 +320,8 @@ fn parse_ea_section(data: &[u8]) -> std::io::Result<EmitterAnimationSection> {
 
 /// Serialize an EA emitter animation subsection from dumped JSON.
 pub fn serialize_ea_section_from_json(json: &str) -> std::io::Result<Vec<u8>> {
-    let section: EmitterAnimationSection = serde_json::from_str(json).map_err(|err| {
-        std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())
-    })?;
+    let section: EmitterAnimationSection = serde_json::from_str(json)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
 
     let mut data = Vec::new();
     data.push(section.enable as u8);
@@ -493,35 +490,38 @@ impl Dumper {
 
         if let Some(ptcl) = &namco.ptcl_file {
             if !ptcl.emitter_list.emitter_sets.is_empty() {
-            let emitter_set_names: Vec<String> = ptcl
-                .emitter_list
-                .emitter_sets
-                .iter()
-                .map(|set| set.name.clone())
-                .collect();
+                let emitter_set_names: Vec<String> = ptcl
+                    .emitter_list
+                    .emitter_sets
+                    .iter()
+                    .map(|set| set.name.clone())
+                    .collect();
 
-            let set_info_path = Path::new(output_dir).join("EmitterSetInfo.txt");
-            fs::write(
-                set_info_path,
-                to_string_pretty(&json!({"Order": emitter_set_names}))?,
-            )?;
-
-            let mut cache = ResourceCache::new(ptcl);
-            let mut bfres_session = None;
-            for (idx, emitter_set) in ptcl.emitter_list.emitter_sets.iter().enumerate() {
-                if idx >= emitter_set_names.len() {
-                    continue;
-                }
-                let set_name = emitter_set_names.get(idx).unwrap_or(&emitter_set.name).clone();
-                Self::dump_emitter_set(
-                    emitter_set,
-                    Path::new(output_dir),
-                    Some(ptcl),
-                    &set_name,
-                    &mut cache,
-                    &mut bfres_session,
+                let set_info_path = Path::new(output_dir).join("EmitterSetInfo.txt");
+                fs::write(
+                    set_info_path,
+                    to_string_pretty(&json!({"Order": emitter_set_names}))?,
                 )?;
-            }
+
+                let mut cache = ResourceCache::new(ptcl);
+                let mut bfres_session = None;
+                for (idx, emitter_set) in ptcl.emitter_list.emitter_sets.iter().enumerate() {
+                    if idx >= emitter_set_names.len() {
+                        continue;
+                    }
+                    let set_name = emitter_set_names
+                        .get(idx)
+                        .unwrap_or(&emitter_set.name)
+                        .clone();
+                    Self::dump_emitter_set(
+                        emitter_set,
+                        Path::new(output_dir),
+                        Some(ptcl),
+                        &set_name,
+                        &mut cache,
+                        &mut bfres_session,
+                    )?;
+                }
             }
         } else {
             for (entry_idx, entry) in namco.entries.iter().enumerate() {
@@ -632,7 +632,10 @@ impl Dumper {
                 let json_string = to_string_pretty(&animation)
                     .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
                 let normalized_json = normalize_json(&json_string);
-                fs::write(emitter_dir.join(format!("{}.json", subsection.magic)), normalized_json)?;
+                fs::write(
+                    emitter_dir.join(format!("{}.json", subsection.magic)),
+                    normalized_json,
+                )?;
             } else {
                 let filename = format!("{}.bin", subsection.magic);
                 fs::write(emitter_dir.join(filename), &subsection.data)?;
@@ -678,20 +681,14 @@ impl Dumper {
                             if let Err(err) = fs::write(&path, bytes) {
                                 eprintln!(
                                     "failed to export texture {} ({}) for {:?}: {}",
-                                    sampler.texture_id,
-                                    descriptor.name,
-                                    emitter.data.name,
-                                    err
+                                    sampler.texture_id, descriptor.name, emitter.data.name, err
                                 );
                             }
                         }
                         Err(err) => {
                             eprintln!(
                                 "failed to export texture {} ({}) for {:?}: {}",
-                                sampler.texture_id,
-                                descriptor.name,
-                                emitter.data.name,
-                                err
+                                sampler.texture_id, descriptor.name, emitter.data.name, err
                             );
                         }
                     }
@@ -726,7 +723,12 @@ impl Dumper {
                     let idx = emitter.data.shader_references.shader_index as usize;
                     if idx < shader_info.variations.len() {
                         if let Some(binary_data) = &shader_info.variations[idx].binary_data {
-                            write_variation_bnsh(cache, &emitter_dir.join("Shader.bnsh"), binary_data, 0)?;
+                            write_variation_bnsh(
+                                cache,
+                                &emitter_dir.join("Shader.bnsh"),
+                                binary_data,
+                                0,
+                            )?;
                         }
                     }
                 }
@@ -735,12 +737,22 @@ impl Dumper {
             if emitter.data.shader_references.compute_shader_index >= 0 {
                 if let Some(binary) = &shader_info.compute_binary {
                     let idx = emitter.data.shader_references.compute_shader_index as usize;
-                    write_variation_bnsh(cache, &emitter_dir.join("ComputeShader.bnsh"), binary, idx)?;
+                    write_variation_bnsh(
+                        cache,
+                        &emitter_dir.join("ComputeShader.bnsh"),
+                        binary,
+                        idx,
+                    )?;
                 } else {
                     let idx = emitter.data.shader_references.compute_shader_index as usize;
                     if idx < shader_info.variations.len() {
                         if let Some(binary_data) = &shader_info.variations[idx].binary_data {
-                            write_variation_bnsh(cache, &emitter_dir.join("ComputeShader.bnsh"), binary_data, 0)?;
+                            write_variation_bnsh(
+                                cache,
+                                &emitter_dir.join("ComputeShader.bnsh"),
+                                binary_data,
+                                0,
+                            )?;
                         }
                     }
                 }
@@ -749,12 +761,22 @@ impl Dumper {
             if emitter.data.shader_references.user_shader_index1 >= 0 {
                 if let Some(binary) = &shader_info.binary_data {
                     let idx = emitter.data.shader_references.user_shader_index1 as usize;
-                    write_variation_bnsh(cache, &emitter_dir.join("UserShader1.bnsh"), binary, idx)?;
+                    write_variation_bnsh(
+                        cache,
+                        &emitter_dir.join("UserShader1.bnsh"),
+                        binary,
+                        idx,
+                    )?;
                 } else {
                     let idx = emitter.data.shader_references.user_shader_index1 as usize;
                     if idx < shader_info.variations.len() {
                         if let Some(binary_data) = &shader_info.variations[idx].binary_data {
-                            write_variation_bnsh(cache, &emitter_dir.join("UserShader1.bnsh"), binary_data, 0)?;
+                            write_variation_bnsh(
+                                cache,
+                                &emitter_dir.join("UserShader1.bnsh"),
+                                binary_data,
+                                0,
+                            )?;
                         }
                     }
                 }
@@ -763,12 +785,22 @@ impl Dumper {
             if emitter.data.shader_references.user_shader_index2 >= 0 {
                 if let Some(binary) = &shader_info.binary_data {
                     let idx = emitter.data.shader_references.user_shader_index2 as usize;
-                    write_variation_bnsh(cache, &emitter_dir.join("UserShader2.bnsh"), binary, idx)?;
+                    write_variation_bnsh(
+                        cache,
+                        &emitter_dir.join("UserShader2.bnsh"),
+                        binary,
+                        idx,
+                    )?;
                 } else {
                     let idx = emitter.data.shader_references.user_shader_index2 as usize;
                     if idx < shader_info.variations.len() {
                         if let Some(binary_data) = &shader_info.variations[idx].binary_data {
-                            write_variation_bnsh(cache, &emitter_dir.join("UserShader2.bnsh"), binary_data, 0)?;
+                            write_variation_bnsh(
+                                cache,
+                                &emitter_dir.join("UserShader2.bnsh"),
+                                binary_data,
+                                0,
+                            )?;
                         }
                     }
                 }
@@ -900,8 +932,14 @@ mod tests {
     fn test_compute_single_entry_dict_ref_bit() {
         use crate::bntx::compute_single_entry_dict_ref_bit;
 
-        assert_eq!(compute_single_entry_dict_ref_bit("ef_mario_localcoin00_nor"), 1);
-        assert_eq!(compute_single_entry_dict_ref_bit("ef_cmn_bomb_indirect00"), 4);
+        assert_eq!(
+            compute_single_entry_dict_ref_bit("ef_mario_localcoin00_nor"),
+            1
+        );
+        assert_eq!(
+            compute_single_entry_dict_ref_bit("ef_cmn_bomb_indirect00"),
+            4
+        );
         assert_eq!(compute_single_entry_dict_ref_bit("ef_cmn_cloud01"), 0);
     }
 }

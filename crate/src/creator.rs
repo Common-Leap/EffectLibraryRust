@@ -1,10 +1,12 @@
 use crate::bfres::ResFile;
-use crate::bntx;
 use crate::bnsh;
+use crate::bntx;
 use crate::dumper::serialize_ea_section_from_json;
 use crate::emitter::EmitterData;
 use crate::namco_file::NamcoEffectFile;
-use crate::ptcl_file::{PtclFile, PrimitiveDescriptor, PrimitiveInfo, ShaderInfo, TextureDescriptor, TextureInfo};
+use crate::ptcl_file::{
+    PrimitiveDescriptor, PrimitiveInfo, PtclFile, ShaderInfo, TextureDescriptor, TextureInfo,
+};
 use crate::structs::{Emitter, EmitterList, EmitterSet, EmitterSubSection};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -119,7 +121,8 @@ impl RebuildState {
         if !self.texture_ids.insert((id, name.clone())) {
             return Ok(());
         }
-        self.texture_descriptors.push(TextureDescriptor { id, name });
+        self.texture_descriptors
+            .push(TextureDescriptor { id, name });
         self.texture_blobs.push(data);
         Ok(())
     }
@@ -158,7 +161,11 @@ impl RebuildState {
         let Some(saved) = self.saved_orphan_compute.as_ref() else {
             return;
         };
-        if bnsh::BnshFile::read(saved).map(|file| file.variations.len()).unwrap_or(0) == 1 {
+        if bnsh::BnshFile::read(saved)
+            .map(|file| file.variations.len())
+            .unwrap_or(0)
+            == 1
+        {
             self.compute_blobs.push(saved.clone());
         }
     }
@@ -199,6 +206,7 @@ impl RebuildState {
                 binary_data: Some(binary_data),
                 section_offset: saved_primitive.map(|info| info.section_offset).unwrap_or(0),
                 desc_table_magic,
+                preserve_binary_data: false,
             });
         }
 
@@ -332,9 +340,8 @@ fn apply_ptcl_header(ptcl: &mut PtclFile, folder: &Path) -> io::Result<()> {
     }
 
     let content = fs::read_to_string(&header_path)?;
-    let info: PtclHeaderFile = serde_json::from_str(&content).map_err(|err| {
-        io::Error::new(io::ErrorKind::InvalidData, err.to_string())
-    })?;
+    let info: PtclHeaderFile = serde_json::from_str(&content)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
 
     ptcl.magic = info.header.magic;
     ptcl.graphics_api_version = info.header.graphics_api_version;
@@ -361,9 +368,8 @@ fn ordered_subdirs(parent: &Path, order_file_name: &str) -> io::Result<Vec<PathB
     let order_path = parent.join(order_file_name);
     if order_path.is_file() {
         let content = fs::read_to_string(&order_path)?;
-        let order: OrderFile = serde_json::from_str(&content).map_err(|err| {
-            io::Error::new(io::ErrorKind::InvalidData, err.to_string())
-        })?;
+        let order: OrderFile = serde_json::from_str(&content)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))?;
         dirs.sort_by_key(|path| {
             let name = dir_name(path);
             order
@@ -581,7 +587,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(mismatches, 0, "{mismatches} emitters failed json->write roundtrip vs bin");
+        assert_eq!(
+            mismatches, 0,
+            "{mismatches} emitters failed json->write roundtrip vs bin"
+        );
     }
 
     #[test]
@@ -602,7 +611,11 @@ mod tests {
             .iter()
             .find(|emitter| emitter.data.display_name() == "sparks1c_M")
             .expect("emitter");
-        let magics: Vec<_> = emitter.subsections.iter().map(|s| s.magic.clone()).collect();
+        let magics: Vec<_> = emitter
+            .subsections
+            .iter()
+            .map(|s| s.magic.clone())
+            .collect();
         assert_eq!(magics, vec!["FCLN".to_string(), "EATR".to_string()]);
     }
 

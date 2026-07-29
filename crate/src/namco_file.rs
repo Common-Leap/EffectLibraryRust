@@ -412,11 +412,7 @@ impl NamcoEffectFile {
         header.num_effects = self.entries.len() as u16;
         header.multi_part_effects = self.effect_variants.len() as u16;
         header.num_external_models = self.external_model_names.len() as u16;
-        header.header_chunk_align = if chunk_align >= 0x2000 {
-            2
-        } else {
-            1
-        };
+        header.header_chunk_align = if chunk_align >= 0x2000 { 2 } else { 1 };
 
         // Write header
         data.write_all(header.magic.as_bytes())?;

@@ -1,6 +1,6 @@
 pub mod bfres;
-pub mod bntx;
 pub mod bnsh;
+pub mod bntx;
 pub mod creator;
 pub mod dumper;
 pub mod emitter;
@@ -20,6 +20,6 @@ pub use ptcl_file::PtclFile;
 pub use reader::ReaderExt;
 pub use structs::*;
 
-pub use crate::emitter::BnshFile;
 pub use crate::bfres::{BfresFile, ResFile};
+pub use crate::emitter::BnshFile;
 pub use crate::ptcl_file::ShaderVariation;

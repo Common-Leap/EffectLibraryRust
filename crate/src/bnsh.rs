@@ -25,18 +25,18 @@ pub struct BinaryHeader {
 
 #[derive(Debug, Clone)]
 pub struct BnshHeader {
-    pub magic: u32,              // "grsc" = 0x63737267
-    pub block_offset: u32,       // Calculated during save
-    pub block_size: u32,         // Calculated during save
-    pub padding: u32,            // Reserved, usually 0
-    pub api_type: u16,           // Default 4 for new files
-    pub api_version: u16,        // Default 0
-    pub code_target: u32,        // Default 0
-    pub compiler_version: u32,   // Default 131330 (0x20102)
-    pub num_variation: u32,      // Number of variations
-    pub variation_start_offset: u64,  // Offset to first variation
-    pub memory_pool_offset: u64, // Memory pool offset
-    pub unknown2: u64,           // Default 4785117553819657 (0x00431D00001E3008)
+    pub magic: u32,                  // "grsc" = 0x63737267
+    pub block_offset: u32,           // Calculated during save
+    pub block_size: u32,             // Calculated during save
+    pub padding: u32,                // Reserved, usually 0
+    pub api_type: u16,               // Default 4 for new files
+    pub api_version: u16,            // Default 0
+    pub code_target: u32,            // Default 0
+    pub compiler_version: u32,       // Default 131330 (0x20102)
+    pub num_variation: u32,          // Number of variations
+    pub variation_start_offset: u64, // Offset to first variation
+    pub memory_pool_offset: u64,     // Memory pool offset
+    pub unknown2: u64,               // Default 4785117553819657 (0x00431D00001E3008)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -110,6 +110,12 @@ struct BinWriter {
     output: Vec<u8>,
     saved_header_block_positions: Vec<usize>,
     end_of_block_offset: usize,
+    /// Every position that holds a real 64-bit file offset. The `_RLT` table is derived from
+    /// this set rather than from hand-placed entries: at load the runtime adds the image base
+    /// to each listed slot, so listing a slot that holds 0 fabricates a pointer to the base
+    /// address, and the game hangs following it. Recording the offset writes themselves is the
+    /// only way to keep the table exactly in step with the layout the writer produced.
+    pointer_slots: std::collections::BTreeSet<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -239,6 +245,18 @@ impl BinWriter {
             return;
         }
         self.patch_u64(offset_pos, target as u64);
+        if target != 0 {
+            self.pointer_slots.insert(offset_pos);
+        }
+    }
+
+    /// Write a 64-bit file offset inline (rather than back-patching a reserved slot) and record
+    /// it for relocation.
+    fn write_pointer(&mut self, target: usize) {
+        if target != 0 {
+            self.pointer_slots.insert(self.position());
+        }
+        self.write_u64(target as u64);
     }
 
     fn save_header_block(&mut self) {
@@ -254,8 +272,8 @@ impl BinWriter {
                 self.patch_u32(position, 0);
                 self.patch_u64(position + 4, (self.end_of_block_offset - position) as u64);
             } else {
-                let size =
-                    (self.saved_header_block_positions[index + 1] - self.saved_header_block_positions[index]) as u32;
+                let size = (self.saved_header_block_positions[index + 1]
+                    - self.saved_header_block_positions[index]) as u32;
                 self.patch_u32(position, size);
                 self.patch_u64(position + 4, size as u64);
             }
@@ -284,7 +302,11 @@ impl RelocationTable {
         padding_count: u32,
         section_idx: usize,
     ) {
-        let idx = if section_idx >= self.sections.len() { 0 } else { section_idx };
+        let idx = if section_idx >= self.sections.len() {
+            0
+        } else {
+            section_idx
+        };
         self.sections[idx].entries.push(RelocationEntry {
             position: position as u32,
             struct_count,
@@ -313,6 +335,102 @@ impl RelocationTable {
     fn set_section(&mut self, section_idx: usize, position: u32, size: u32) {
         self.sections[section_idx].position = position;
         self.sections[section_idx].size = size;
+    }
+
+    /// Rebuild every section's entry list from the offsets the writer actually emitted.
+    ///
+    /// The entries placed by hand while serializing described the layout the writer *intended*,
+    /// which drifted from the one it produced: slots holding 0 were listed for relocation (the
+    /// runtime then turns them into pointers to the image base and the game hangs dereferencing
+    /// them), while genuine offsets were left out. Deriving the table from the recorded writes
+    /// makes it exact by construction.
+    ///
+    /// An entry belongs to the section its pointer *targets*, not the one holding the slot —
+    /// each region is relocated against its own base, so a pointer into the bytecode or string
+    /// region filed under section 0 would be fixed up against the wrong one. Within a section, a
+    /// run of consecutive 8-byte offsets collapses into one entry with `offset_count` slots, and
+    /// evenly-spaced runs of equal width collapse further into `struct_count` repeats separated
+    /// by `padding_count` 8-byte words, which is how the game's own tables are encoded.
+    fn rebuild_from_pointer_slots(
+        &mut self,
+        slots: &std::collections::BTreeSet<usize>,
+        output: &[u8],
+    ) {
+        for section in self.sections.iter_mut() {
+            section.entries.clear();
+        }
+        let mut by_section: Vec<Vec<usize>> = vec![Vec::new(); self.sections.len()];
+        for &slot in slots {
+            let Some(raw) = output.get(slot..slot + 8) else {
+                continue;
+            };
+            let target = u64::from_le_bytes(raw.try_into().unwrap()) as usize;
+            by_section[self.section_of(target)].push(slot);
+        }
+
+        for (section_idx, section_slots) in by_section.into_iter().enumerate() {
+            // Runs of adjacent offsets first.
+            let mut groups: Vec<(usize, u32)> = Vec::new();
+            for slot in section_slots {
+                match groups.last_mut() {
+                    Some((start, count)) if *start + (*count as usize) * 8 == slot => *count += 1,
+                    _ => groups.push((slot, 1)),
+                }
+            }
+            let mut index = 0;
+            while index < groups.len() {
+                let (position, offset_count) = groups[index];
+                let mut struct_count = 1u32;
+                let mut padding_count = 0u32;
+                // `padding_count` and `offset_count` are u8 on disk and `struct_count` u16, so a
+                // fold that overflows them would silently encode a different stride and fabricate
+                // slots. Only fold where the encoded form is exact.
+                if offset_count <= u8::MAX as u32 && index + 1 < groups.len() {
+                    let stride = groups[index + 1].0 - position;
+                    let span = offset_count as usize * 8;
+                    let padding = stride.saturating_sub(span) / 8;
+                    if groups[index + 1].1 == offset_count
+                        && stride >= span
+                        && stride % 8 == 0
+                        && padding <= u8::MAX as usize
+                    {
+                        let mut next = index + 1;
+                        while next < groups.len()
+                            && groups[next].1 == offset_count
+                            && groups[next].0 == position + stride * (next - index)
+                            && (next - index) < u16::MAX as usize
+                        {
+                            struct_count += 1;
+                            next += 1;
+                        }
+                        if struct_count > 1 {
+                            padding_count = padding as u32;
+                            index = next - 1;
+                        }
+                    }
+                }
+                self.sections[section_idx].entries.push(RelocationEntry {
+                    position: position as u32,
+                    struct_count,
+                    offset_count,
+                    padding_count,
+                });
+                index += 1;
+            }
+        }
+    }
+
+    /// The section whose region contains `position`; section 0 spans the header block and is the
+    /// fallback for anything that falls outside a declared region.
+    fn section_of(&self, position: usize) -> usize {
+        self.sections
+            .iter()
+            .position(|section| {
+                section.size != 0
+                    && position >= section.position as usize
+                    && position < (section.position as usize + section.size as usize)
+            })
+            .unwrap_or(0)
     }
 
     fn write(&self, writer: &mut BinWriter) {
@@ -385,7 +503,11 @@ impl StringTable {
         for (key, entry) in entries {
             let string_offset = writer.position();
             for position in &entry.positions {
+                // These are 64-bit slots reserved by `save_string`, patched in their low half.
+                // The game relocates them like any other pointer, so they must be recorded —
+                // the file-name offset above is a plain u32 field and is deliberately not.
                 writer.patch_u32(*position, string_offset as u32);
+                writer.pointer_slots.insert(*position);
             }
             writer.write_u16(key.len() as u16);
             writer.write_bytes(key.as_bytes());
@@ -463,7 +585,10 @@ impl BnshFile {
         reader.seek(SeekFrom::Start(bin_header.block_offset as u64))?;
         let magic = reader.read_u32::<LittleEndian>()?;
         if magic != u32::from_le_bytes(*b"grsc") {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid grsc header"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid grsc header",
+            ));
         }
         let block_size = reader.read_u32::<LittleEndian>()?;
         let block_offset_field = reader.read_u32::<LittleEndian>()?;
@@ -557,7 +682,7 @@ impl BnshFile {
 
         for _ in &self.variations {
             writer.write_zeroes(24);
-            writer.write_u64(grsc_start as u64);
+            writer.write_pointer(grsc_start);
             writer.write_zeroes(32);
         }
 
@@ -591,12 +716,11 @@ impl BnshFile {
             object_data_offset_positions[variation_index] = writer.save_offset();
 
             relocation_table.save_writer_entry(&writer, 2, 1, 0, 0);
-            writer.write_u64((program_headers_offset + variation_index * 64) as u64);
+            writer.write_pointer(program_headers_offset + variation_index * 64);
             let reflection_stage_array_offset_pos = writer.save_offset();
-            reflection_program_offset_positions[variation_index] = reflection_stage_array_offset_pos;
+            reflection_program_offset_positions[variation_index] =
+                reflection_stage_array_offset_pos;
             writer.write_zeroes(32);
-
-
 
             let mut control_code_offset_positions = [0usize; SHADER_STAGE_COUNT];
             let program_stage_headers_start = writer.position();
@@ -613,8 +737,8 @@ impl BnshFile {
                 }
             }
 
-            let struct_count =
-                ((writer.position() - program_stage_headers_start) / SHADER_STAGE_HEADER_SIZE) as u32;
+            let struct_count = ((writer.position() - program_stage_headers_start)
+                / SHADER_STAGE_HEADER_SIZE) as u32;
             relocation_table.save_entry(program_stage_headers_start + 8, 1, struct_count, 7, 0);
             relocation_table.save_entry(program_stage_headers_start + 16, 1, struct_count, 7, 4);
 
@@ -638,7 +762,10 @@ impl BnshFile {
                 if let Some(code) = &program.stages[stage_index] {
                     if !code.control_code.is_empty() {
                         if let Some(saved_offset) = control_code_blocks.get(&code.control_code) {
-                            writer.write_offset_to(control_code_offset_positions[stage_index], *saved_offset);
+                            writer.write_offset_to(
+                                control_code_offset_positions[stage_index],
+                                *saved_offset,
+                            );
                         } else {
                             writer.align_bytes(8);
                             let offset = writer.position();
@@ -730,7 +857,9 @@ impl BnshFile {
                 if !reflection.data.slots.is_empty() {
                     writer.align_bytes(8);
                     let slot_position = writer.position();
+                    // A 64-bit slot patched in its low half, like the string-table offsets.
                     writer.patch_u32(reflection.slot_offset_pos, slot_position as u32);
+                    writer.pointer_slots.insert(reflection.slot_offset_pos);
                     for slot in &reflection.data.slots {
                         writer.write_i32(*slot);
                     }
@@ -760,7 +889,9 @@ impl BnshFile {
             writer.write_bytes(&variation.binary_program.memory_data);
         }
         let object_data_size = (writer.position() - object_data_start) as u32;
-        relocation_table.set_section(1, writer.position() as u32, object_data_size);
+        // The section base is the START of the object data; using the end shifted every
+        // relocation in this section onto the wrong region.
+        relocation_table.set_section(1, object_data_start as u32, object_data_size);
         relocation_table.set_section(2, writer.position() as u32, 0);
         relocation_table.set_section(3, writer.position() as u32, 0);
 
@@ -806,9 +937,13 @@ impl BnshFile {
             string_table_start as u32,
             (writer.position() - string_table_start) as u32,
         );
+        // Sections are final, so the relocation entries can now be derived from the offsets that
+        // were actually written (see `rebuild_from_pointer_slots`).
+        let pointer_slots = std::mem::take(&mut writer.pointer_slots);
+        relocation_table.rebuild_from_pointer_slots(&pointer_slots, &writer.output);
         relocation_table.write(&mut writer);
         writer.write_header_blocks();
-        
+
         writer.patch_u32(file_size_pos, writer.position() as u32);
         writer.output
     }
@@ -849,7 +984,8 @@ fn read_program(data: &[u8], variation_header_offset: usize) -> io::Result<BnshS
     let mut stages: [Option<ShaderCode>; SHADER_STAGE_COUNT] = Default::default();
     for stage_index in 0..SHADER_STAGE_COUNT {
         if stage_offsets[stage_index] != 0 {
-            stages[stage_index] = Some(read_shader_code(data, stage_offsets[stage_index] as usize)?);
+            stages[stage_index] =
+                Some(read_shader_code(data, stage_offsets[stage_index] as usize)?);
         }
     }
 
@@ -863,8 +999,10 @@ fn read_program(data: &[u8], variation_header_offset: usize) -> io::Result<BnshS
         }
         for stage_index in 0..SHADER_STAGE_COUNT {
             if reflection_offsets[stage_index] != 0 {
-                reflections[stage_index] =
-                    Some(read_shader_reflection(data, reflection_offsets[stage_index] as usize)?);
+                reflections[stage_index] = Some(read_shader_reflection(
+                    data,
+                    reflection_offsets[stage_index] as usize,
+                )?);
             }
         }
     }
@@ -971,7 +1109,10 @@ fn read_dictionary_keys(data: &[u8], offset: usize) -> io::Result<Vec<String>> {
     let mut magic = [0u8; 4];
     reader.read_exact(&mut magic)?;
     if &magic != b"_DIC" {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid dictionary"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid dictionary",
+        ));
     }
     let count = reader.read_i32::<LittleEndian>()?;
     let mut keys = Vec::new();
@@ -989,13 +1130,19 @@ fn read_dictionary_keys(data: &[u8], offset: usize) -> io::Result<Vec<String>> {
 
 fn read_len_string_at(data: &[u8], offset: usize) -> io::Result<String> {
     if offset + 2 > data.len() {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "string length out of range"));
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "string length out of range",
+        ));
     }
     let len = u16::from_le_bytes([data[offset], data[offset + 1]]) as usize;
     let start = offset + 2;
     let end = start + len;
     if end > data.len() {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "string bytes out of range"));
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "string bytes out of range",
+        ));
     }
     String::from_utf8(data[start..end].to_vec())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid utf-8 string"))
@@ -1045,7 +1192,13 @@ fn generate_dict_nodes(keys: &[String]) -> Vec<DictNode> {
 
     for key in keys {
         let data = BigUint::from_bytes_be(key.as_bytes());
-        insert_dict_node(&mut tree_nodes, &mut entry_order, &mut entry_indexes, key, data);
+        insert_dict_node(
+            &mut tree_nodes,
+            &mut entry_order,
+            &mut entry_indexes,
+            key,
+            data,
+        );
     }
 
     let mut nodes = vec![
@@ -1162,7 +1315,11 @@ fn search_node(tree_nodes: &[DictTreeNode], data: &BigUint, previous: bool) -> u
             break;
         }
     }
-    if previous { last } else { node }
+    if previous {
+        last
+    } else {
+        node
+    }
 }
 
 fn bit_at(data: &BigUint, bit_index: i32) -> usize {
@@ -1170,7 +1327,11 @@ fn bit_at(data: &BigUint, bit_index: i32) -> usize {
         return 0;
     }
     let mask = (data >> bit_index as usize) & BigUint::from(1u8);
-    if mask == BigUint::from(0u8) { 0 } else { 1 }
+    if mask == BigUint::from(0u8) {
+        0
+    } else {
+        1
+    }
 }
 
 fn first_one_bit(data: &BigUint) -> i32 {
@@ -1195,7 +1356,11 @@ fn bit_mismatch(left: &BigUint, right: &BigUint) -> i32 {
 
 fn bit_length(data: &BigUint) -> i32 {
     let bits = data.bits();
-    if bits == 0 { 1 } else { bits as i32 }
+    if bits == 0 {
+        1
+    } else {
+        bits as i32
+    }
 }
 
 fn compact_bit_index(bit_index: i32) -> u32 {
@@ -1218,4 +1383,3 @@ fn res_string_compare(left: &str, right: &str) -> std::cmp::Ordering {
     }
     left.cmp(right)
 }
-

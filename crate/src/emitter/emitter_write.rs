@@ -48,7 +48,6 @@ fn write_bool_u8<W: WriterExt>(writer: &mut W, v: bool) -> io::Result<()> {
     writer.write_u8(v as u8)
 }
 
-
 impl TextureAnim {
     pub fn write<W: WriterExt>(&self, writer: &mut W) -> io::Result<()> {
         writer.write_u8(self.pattern_anim_type)?;
@@ -164,10 +163,18 @@ impl EmitterStatic {
         writer.write_u32_le(self.num_param_keys)?;
         writer.write_u32_le(self.unknown1)?;
         writer.write_u32_le(self.unknown2)?;
-        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) { writer.write_u32_le(self.num_anim2_keys)?; }
-        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) { writer.write_u32_le(self.num_anim3_keys)?; }
-        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) { writer.write_u32_le(self.num_anim4_keys)?; }
-        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) { writer.write_u32_le(self.num_anim5_keys)?; }
+        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
+            writer.write_u32_le(self.num_anim2_keys)?;
+        }
+        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
+            writer.write_u32_le(self.num_anim3_keys)?;
+        }
+        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
+            writer.write_u32_le(self.num_anim4_keys)?;
+        }
+        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
+            writer.write_u32_le(self.num_anim5_keys)?;
+        }
         writer.write_f32_le(self.color0_loop_rate)?;
         writer.write_f32_le(self.alpha0_loop_rate)?;
         writer.write_f32_le(self.color1_loop_rate)?;
@@ -208,25 +215,37 @@ impl EmitterStatic {
         self.tex_pattern_anim1.write(writer)?;
         self.tex_pattern_anim2.write(writer)?;
         if version_check(Some((VersionCompare::Greater, 40)), version) {
-            if let Some(v) = &self.tex_pattern_anim3 { v.write(writer)?; }
+            if let Some(v) = &self.tex_pattern_anim3 {
+                v.write(writer)?;
+            }
         }
         if version_check(Some((VersionCompare::Greater, 40)), version) {
-            if let Some(v) = &self.tex_pattern_anim4 { v.write(writer)?; }
+            if let Some(v) = &self.tex_pattern_anim4 {
+                v.write(writer)?;
+            }
         }
         if version_check(Some((VersionCompare::Greater, 40)), version) {
-            if let Some(v) = &self.tex_pattern_anim5 { v.write(writer)?; }
+            if let Some(v) = &self.tex_pattern_anim5 {
+                v.write(writer)?;
+            }
         }
         self.tex_scroll_anim0.write(writer)?;
         self.tex_scroll_anim1.write(writer)?;
         self.tex_scroll_anim2.write(writer)?;
         if version_check(Some((VersionCompare::Greater, 40)), version) {
-            if let Some(v) = &self.tex_scroll_anim3 { v.write(writer)?; }
+            if let Some(v) = &self.tex_scroll_anim3 {
+                v.write(writer)?;
+            }
         }
         if version_check(Some((VersionCompare::Greater, 40)), version) {
-            if let Some(v) = &self.tex_scroll_anim4 { v.write(writer)?; }
+            if let Some(v) = &self.tex_scroll_anim4 {
+                v.write(writer)?;
+            }
         }
         if version_check(Some((VersionCompare::Greater, 40)), version) {
-            if let Some(v) = &self.tex_scroll_anim5 { v.write(writer)?; }
+            if let Some(v) = &self.tex_scroll_anim5 {
+                v.write(writer)?;
+            }
         }
         writer.write_f32_le(self.color_scale)?;
         writer.write_f32_le(self.val_0x364)?;
@@ -255,22 +274,34 @@ impl EmitterStatic {
         self.scale_anim.write(writer)?;
         self.param_anim.write(writer)?;
         if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
-            if let Some(keys) = &self.anim1_keys { keys.write(writer)?; }
+            if let Some(keys) = &self.anim1_keys {
+                keys.write(writer)?;
+            }
         }
         if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
-            if let Some(keys) = &self.anim2_keys { keys.write(writer)?; }
+            if let Some(keys) = &self.anim2_keys {
+                keys.write(writer)?;
+            }
         }
         if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
-            if let Some(keys) = &self.anim3_keys { keys.write(writer)?; }
+            if let Some(keys) = &self.anim3_keys {
+                keys.write(writer)?;
+            }
         }
         if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
-            if let Some(keys) = &self.anim4_keys { keys.write(writer)?; }
+            if let Some(keys) = &self.anim4_keys {
+                keys.write(writer)?;
+            }
         }
         if version_check(Some((VersionCompare::Greater, 40)), version) {
             if let Some(arr) = &self.unknown6 {
-                for v in arr { writer.write_f32_le(*v)?; }
+                for v in arr {
+                    writer.write_f32_le(*v)?;
+                }
             } else {
-                for _ in 0..16 { writer.write_f32_le(0.0)?; }
+                for _ in 0..16 {
+                    writer.write_f32_le(0.0)?;
+                }
             }
         }
         writer.write_f32_le(self.rotate_init_x)?;
@@ -295,9 +326,13 @@ impl EmitterStatic {
         writer.write_f32_le(self.padding6)?;
         if version_check(Some((VersionCompare::Greater, 40)), version) {
             if let Some(arr) = &self.unknown7 {
-                for v in arr { writer.write_f32_le(*v)?; }
+                for v in arr {
+                    writer.write_f32_le(*v)?;
+                }
             } else {
-                for _ in 0..16 { writer.write_f32_le(0.0)?; }
+                for _ in 0..16 {
+                    writer.write_f32_le(0.0)?;
+                }
             }
         }
         Ok(())
@@ -374,7 +409,9 @@ impl EmitterInheritance {
         writer.write_u8(self.padding1)?;
         writer.write_u8(self.padding2)?;
         writer.write_u8(self.padding3)?;
-        if version_check(Some((VersionCompare::Greater, 40)), version) { writer.write_u64_le(self.unknown_v40)?; }
+        if version_check(Some((VersionCompare::Greater, 40)), version) {
+            writer.write_u64_le(self.unknown_v40)?;
+        }
         writer.write_f32_le(self.velocity_rate)?;
         writer.write_f32_le(self.scale_rate)?;
         Ok(())
@@ -510,16 +547,36 @@ impl ParticleData {
         write_bool_u8(writer, self.scale_loop_random)?;
         writer.write_u8(self.prim_flag1)?;
         writer.write_u8(self.prim_flag2)?;
-        if version_check(Some((VersionCompare::Less, 50)), version) { writer.write_i32_le(self.color0_loop_rate)?; }
-        if version_check(Some((VersionCompare::Less, 50)), version) { writer.write_i32_le(self.alpha0_loop_rate)?; }
-        if version_check(Some((VersionCompare::Less, 50)), version) { writer.write_i32_le(self.color1_loop_rate)?; }
-        if version_check(Some((VersionCompare::Less, 50)), version) { writer.write_i32_le(self.alpha1_loop_rate)?; }
-        if version_check(Some((VersionCompare::Less, 50)), version) { writer.write_i32_le(self.scale_loop_rate)?; }
-        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) { writer.write_i16_le(self.color0_loop_rate16)?; }
-        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) { writer.write_i16_le(self.alpha0_loop_rate16)?; }
-        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) { writer.write_i16_le(self.color1_loop_rate16)?; }
-        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) { writer.write_i16_le(self.alpha1_loop_rate16)?; }
-        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) { writer.write_i16_le(self.scale_loop_rate16)?; }
+        if version_check(Some((VersionCompare::Less, 50)), version) {
+            writer.write_i32_le(self.color0_loop_rate)?;
+        }
+        if version_check(Some((VersionCompare::Less, 50)), version) {
+            writer.write_i32_le(self.alpha0_loop_rate)?;
+        }
+        if version_check(Some((VersionCompare::Less, 50)), version) {
+            writer.write_i32_le(self.color1_loop_rate)?;
+        }
+        if version_check(Some((VersionCompare::Less, 50)), version) {
+            writer.write_i32_le(self.alpha1_loop_rate)?;
+        }
+        if version_check(Some((VersionCompare::Less, 50)), version) {
+            writer.write_i32_le(self.scale_loop_rate)?;
+        }
+        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
+            writer.write_i16_le(self.color0_loop_rate16)?;
+        }
+        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
+            writer.write_i16_le(self.alpha0_loop_rate16)?;
+        }
+        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
+            writer.write_i16_le(self.color1_loop_rate16)?;
+        }
+        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
+            writer.write_i16_le(self.alpha1_loop_rate16)?;
+        }
+        if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
+            writer.write_i16_le(self.scale_loop_rate16)?;
+        }
         Ok(())
     }
 }
@@ -696,7 +753,6 @@ impl EmitterAnimation {
     }
 }
 
-
 impl EmitterData {
     pub fn write(&self, version: u16) -> io::Result<Vec<u8>> {
         let mut buf = Vec::new();
@@ -775,22 +831,46 @@ impl EmitterData {
             ParticleFlucInfo::default_write(&mut buf)?;
         }
 
-        if let Some(s) = &self.sampler0 { s.write(&mut buf, version)?; }
-        if let Some(s) = &self.sampler1 { s.write(&mut buf, version)?; }
-        if let Some(s) = &self.sampler2 { s.write(&mut buf, version)?; }
+        if let Some(s) = &self.sampler0 {
+            s.write(&mut buf, version)?;
+        }
+        if let Some(s) = &self.sampler1 {
+            s.write(&mut buf, version)?;
+        }
+        if let Some(s) = &self.sampler2 {
+            s.write(&mut buf, version)?;
+        }
         if version_check(Some((VersionCompare::Greater, 40)), version) {
-            if let Some(s) = &self.sampler3 { s.write(&mut buf, version)?; }
-            if let Some(s) = &self.sampler4 { s.write(&mut buf, version)?; }
-            if let Some(s) = &self.sampler5 { s.write(&mut buf, version)?; }
+            if let Some(s) = &self.sampler3 {
+                s.write(&mut buf, version)?;
+            }
+            if let Some(s) = &self.sampler4 {
+                s.write(&mut buf, version)?;
+            }
+            if let Some(s) = &self.sampler5 {
+                s.write(&mut buf, version)?;
+            }
         }
 
-        if let Some(a) = &self.texture_anim0 { a.write(&mut buf)?; }
-        if let Some(a) = &self.texture_anim1 { a.write(&mut buf)?; }
-        if let Some(a) = &self.texture_anim2 { a.write(&mut buf)?; }
+        if let Some(a) = &self.texture_anim0 {
+            a.write(&mut buf)?;
+        }
+        if let Some(a) = &self.texture_anim1 {
+            a.write(&mut buf)?;
+        }
+        if let Some(a) = &self.texture_anim2 {
+            a.write(&mut buf)?;
+        }
         if version_check(Some((VersionCompare::Greater, 40)), version) {
-            if let Some(a) = &self.texture_anim3 { a.write(&mut buf)?; }
-            if let Some(a) = &self.texture_anim4 { a.write(&mut buf)?; }
-            if let Some(a) = &self.texture_anim5 { a.write(&mut buf)?; }
+            if let Some(a) = &self.texture_anim3 {
+                a.write(&mut buf)?;
+            }
+            if let Some(a) = &self.texture_anim4 {
+                a.write(&mut buf)?;
+            }
+            if let Some(a) = &self.texture_anim5 {
+                a.write(&mut buf)?;
+            }
         }
 
         if has_ge_22 {
@@ -812,7 +892,11 @@ impl EmitterData {
 }
 
 impl CombinedEmitterCombinerV40 {
-    pub fn write_combiner_body<W: WriterExt>(&self, writer: &mut W, version: u16) -> io::Result<()> {
+    pub fn write_combiner_body<W: WriterExt>(
+        &self,
+        writer: &mut W,
+        version: u16,
+    ) -> io::Result<()> {
         writer.write_u8(self.color_combiner_process)?;
         writer.write_u8(self.alpha_combiner_process)?;
         writer.write_u8(self.texture1_color_blend)?;

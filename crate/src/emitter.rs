@@ -1,6 +1,6 @@
-use base64::Engine;
 use crate::enums::{ColorType, WrapMode};
 use crate::reader::ReaderExt;
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
@@ -1519,7 +1519,11 @@ pub struct CombinedEmitterCombinerV40 {
 }
 
 impl CombinedEmitterCombinerV40 {
-    pub fn read<R: Read>(reader: &mut R, version: u16, shader: &ShaderRefInfo) -> std::io::Result<Self> {
+    pub fn read<R: Read>(
+        reader: &mut R,
+        version: u16,
+        shader: &ShaderRefInfo,
+    ) -> std::io::Result<Self> {
         let has_ge_50 = version_check(Some((VersionCompare::GreaterOrEqual, 50)), version);
         Ok(CombinedEmitterCombinerV40 {
             color_combiner_process: reader.read_u8()?,
@@ -1596,10 +1600,16 @@ pub struct ShaderRefInfo {
     #[serde(rename = "Unknown2")]
     pub unknown2: u64,
     #[serde(rename = "UserShaderDefine1")]
-    #[serde(serialize_with = "serialize_base64", deserialize_with = "deserialize_base64")]
+    #[serde(
+        serialize_with = "serialize_base64",
+        deserialize_with = "deserialize_base64"
+    )]
     pub user_shader_define1: Vec<u8>,
     #[serde(rename = "UserShaderDefine2")]
-    #[serde(serialize_with = "serialize_base64", deserialize_with = "deserialize_base64")]
+    #[serde(
+        serialize_with = "serialize_base64",
+        deserialize_with = "deserialize_base64"
+    )]
     pub user_shader_define2: Vec<u8>,
 }
 
@@ -1929,7 +1939,10 @@ pub struct EmitterData {
     #[serde(rename = "TextureAnim2")]
     pub texture_anim2: Option<TextureAnim>,
     #[serde(rename = "Reserved")]
-    #[serde(serialize_with = "serialize_base64", deserialize_with = "deserialize_base64")]
+    #[serde(
+        serialize_with = "serialize_base64",
+        deserialize_with = "deserialize_base64"
+    )]
     pub reserved: Vec<u8>,
     #[serde(skip)]
     pub namev40: Option<String>,
@@ -1960,7 +1973,29 @@ pub struct EmitterData {
 enum CombinerTemp {
     Legacy(EmitterCombiner),
     V36(EmitterCombinerV36),
-    V40((u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, Option<i16>, Option<u32>, Option<u32>)),
+    V40(
+        (
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            u8,
+            Option<i16>,
+            Option<u32>,
+            Option<u32>,
+        ),
+    ),
 }
 
 impl EmitterData {
@@ -2018,10 +2053,42 @@ impl EmitterData {
             let tex_alpha2_input_type = reader.read_u8()?;
             let primitive_color_input_type = reader.read_u8()?;
             let primitive_alpha_input_type = reader.read_u8()?;
-            let padding = if version >= 50 { Some(reader.read_i16_le()?) } else { None };
-            let padding2_opt = if version >= 50 { Some(reader.read_u32_le()?) } else { None };
-            let padding3 = if version >= 50 { Some(reader.read_u32_le()?) } else { None };
-            Some(CombinerTemp::V40((color_combiner_process, alpha_combiner_process, texture1_color_blend, texture2_color_blend, primitive_color_blend, texture1_alpha_blend, texture2_alpha_blend, primitive_alpha_blend, tex_color0_input_type, tex_color1_input_type, tex_color2_input_type, tex_alpha0_input_type, tex_alpha1_input_type, tex_alpha2_input_type, primitive_color_input_type, primitive_alpha_input_type, padding, padding2_opt, padding3)))
+            let padding = if version >= 50 {
+                Some(reader.read_i16_le()?)
+            } else {
+                None
+            };
+            let padding2_opt = if version >= 50 {
+                Some(reader.read_u32_le()?)
+            } else {
+                None
+            };
+            let padding3 = if version >= 50 {
+                Some(reader.read_u32_le()?)
+            } else {
+                None
+            };
+            Some(CombinerTemp::V40((
+                color_combiner_process,
+                alpha_combiner_process,
+                texture1_color_blend,
+                texture2_color_blend,
+                primitive_color_blend,
+                texture1_alpha_blend,
+                texture2_alpha_blend,
+                primitive_alpha_blend,
+                tex_color0_input_type,
+                tex_color1_input_type,
+                tex_color2_input_type,
+                tex_alpha0_input_type,
+                tex_alpha1_input_type,
+                tex_alpha2_input_type,
+                primitive_color_input_type,
+                primitive_alpha_input_type,
+                padding,
+                padding2_opt,
+                padding3,
+            )))
         } else {
             None
         };
@@ -2031,34 +2098,52 @@ impl EmitterData {
         let combiner = match combiner_temp {
             Some(CombinerTemp::Legacy(c)) => Some(EmitterCombinerVariant::Legacy(c)),
             Some(CombinerTemp::V36(c)) => Some(EmitterCombinerVariant::V36(c)),
-            Some(CombinerTemp::V40((color_combiner_process, alpha_combiner_process, texture1_color_blend, texture2_color_blend, primitive_color_blend, texture1_alpha_blend, texture2_alpha_blend, primitive_alpha_blend, tex_color0_input_type, tex_color1_input_type, tex_color2_input_type, tex_alpha0_input_type, tex_alpha1_input_type, tex_alpha2_input_type, primitive_color_input_type, primitive_alpha_input_type, padding, padding2_opt, padding3))) => {
-                Some(EmitterCombinerVariant::V40(CombinedEmitterCombinerV40 {
-                    color_combiner_process,
-                    alpha_combiner_process,
-                    texture1_color_blend,
-                    texture2_color_blend,
-                    primitive_color_blend,
-                    texture1_alpha_blend,
-                    texture2_alpha_blend,
-                    primitive_alpha_blend,
-                    tex_color0_input_type,
-                    tex_color1_input_type,
-                    tex_color2_input_type,
-                    tex_alpha0_input_type,
-                    tex_alpha1_input_type,
-                    tex_alpha2_input_type,
-                    primitive_color_input_type,
-                    primitive_alpha_input_type,
-                    shader_type: shader_references.type_,
-                    apply_alpha: shader_references.val_0x2,
-                    is_distortion_by_camera_distance: shader_references.val_0x3,
-                    padding1: shader_references.val_0x4,
-                    padding2: 0,
-                    padding,
-                    padding2_opt,
-                    padding3,
-                }))
-            }
+            Some(CombinerTemp::V40((
+                color_combiner_process,
+                alpha_combiner_process,
+                texture1_color_blend,
+                texture2_color_blend,
+                primitive_color_blend,
+                texture1_alpha_blend,
+                texture2_alpha_blend,
+                primitive_alpha_blend,
+                tex_color0_input_type,
+                tex_color1_input_type,
+                tex_color2_input_type,
+                tex_alpha0_input_type,
+                tex_alpha1_input_type,
+                tex_alpha2_input_type,
+                primitive_color_input_type,
+                primitive_alpha_input_type,
+                padding,
+                padding2_opt,
+                padding3,
+            ))) => Some(EmitterCombinerVariant::V40(CombinedEmitterCombinerV40 {
+                color_combiner_process,
+                alpha_combiner_process,
+                texture1_color_blend,
+                texture2_color_blend,
+                primitive_color_blend,
+                texture1_alpha_blend,
+                texture2_alpha_blend,
+                primitive_alpha_blend,
+                tex_color0_input_type,
+                tex_color1_input_type,
+                tex_color2_input_type,
+                tex_alpha0_input_type,
+                tex_alpha1_input_type,
+                tex_alpha2_input_type,
+                primitive_color_input_type,
+                primitive_alpha_input_type,
+                shader_type: shader_references.type_,
+                apply_alpha: shader_references.val_0x2,
+                is_distortion_by_camera_distance: shader_references.val_0x3,
+                padding1: shader_references.val_0x4,
+                padding2: 0,
+                padding,
+                padding2_opt,
+                padding3,
+            })),
             None => None,
         };
         let action = ActionInfo::read(reader, version)?;
@@ -2178,9 +2263,8 @@ impl EmitterData {
 
     /// Load emitter data from dumped JSON, mirroring C# `PtclSerialize.Deserialize`.
     pub fn from_json(json: &str, version: u16) -> std::io::Result<Self> {
-        let mut data: EmitterData = serde_json::from_str(json).map_err(|err| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())
-        })?;
+        let mut data: EmitterData = serde_json::from_str(json)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
         if version >= 40 {
             if data.namev40.is_none() {
                 data.namev40 = data.name.clone();
@@ -2340,28 +2424,28 @@ impl BnshFile {
 
     pub fn serialize(&self) -> Vec<u8> {
         let mut result = Vec::new();
-        
+
         // Write magic and version
         result.extend_from_slice(self.magic.as_bytes());
         result.extend_from_slice(&self.version.to_le_bytes());
-        
+
         // Write number of variations
         let num_variations = self.variations.len() as u32;
         result.extend_from_slice(&num_variations.to_le_bytes());
-        
+
         // Write each variation
         for variation in &self.variations {
             // Write name length and name
             let name_len = variation.name.len() as u32;
             result.extend_from_slice(&name_len.to_le_bytes());
             result.extend_from_slice(variation.name.as_bytes());
-            
+
             // Write binary data size and data
             let data_size = variation.binary_data.len() as u32;
             result.extend_from_slice(&data_size.to_le_bytes());
             result.extend_from_slice(&variation.binary_data);
         }
-        
+
         result
     }
 }

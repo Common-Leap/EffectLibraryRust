@@ -2,7 +2,7 @@
 
 Rust library and CLI for Nintendo Switch VFX effect files (`.eff`, `.ptcl`). Decompiles archives into editable JSON/text assets and re-encodes them with byte-for-byte parity against the reference C# exporter.
 
-**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.0`**
+**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.1`**
 
 ## Build
 
@@ -35,7 +35,7 @@ cargo install effect_library
 
 ```toml
 [dependencies]
-effect_library = "1.1.0"
+effect_library = "1.1.1"
 ```
 
 ```rust
@@ -56,7 +56,11 @@ let ptcl = PtclFile::load(&fs::read("Base.ptcl")?)?;
 let bytes = ptcl.save();
 ```
 
-Submodules `bfres`, `bntx`, and `bnsh` expose load/save helpers for embedded asset pools.
+Submodules `bfres`, `bntx`, and `bnsh` expose load/save helpers for embedded asset pools — including `bfres::export_single_model_with_session` (one parse reused across many exports), `bfres::merge_model_files`, and `bntx::build_single_texture_bntx_public`.
+
+## What's new in 1.1.1
+
+BFRES and BNSH now write relocation tables the game's loader accepts, not merely tables that parse. Measured against 296 game BFRES pools, the container body is byte-exact for 295 (was 1) and the relocation set matches on 292. See the [repository README](../README.md#whats-new-in-111) for the full list.
 
 ## Verification
 
@@ -68,6 +72,14 @@ python3 scripts/speedtest_roundtrip.py --csharp
 ```
 
 Requires local `.eff` files (see `scripts/compare_setup.py`).
+
+Writer fidelity is checked against real containers rather than against itself:
+
+```bash
+EFFECT_LIBRARY_EFF_CORPUS=/path/to/export/effect cargo test --test bfres_corpus_fidelity
+```
+
+The tests skip without that variable.
 
 ## Credits
 

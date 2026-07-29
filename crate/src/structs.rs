@@ -143,7 +143,11 @@ pub struct Primitive {
 }
 
 impl Primitive {
-    pub fn read_list<R: Read>(_reader: &mut R, _data_size: u64, _version_num: &crate::enums::Version) -> std::io::Result<Vec<Self>> {
+    pub fn read_list<R: Read>(
+        _reader: &mut R,
+        _data_size: u64,
+        _version_num: &crate::enums::Version,
+    ) -> std::io::Result<Vec<Self>> {
         Ok(Vec::new())
     }
 }
@@ -202,7 +206,11 @@ pub struct ShaderRef {
 }
 
 impl ShaderRef {
-    pub fn read_list<R: Read>(_reader: &mut R, _data_size: u64, _vfx_version: u16) -> std::io::Result<Vec<Self>> {
+    pub fn read_list<R: Read>(
+        _reader: &mut R,
+        _data_size: u64,
+        _vfx_version: u16,
+    ) -> std::io::Result<Vec<Self>> {
         Ok(Vec::new())
     }
 }
