@@ -6,13 +6,7 @@ Rust library and CLI for Nintendo Switch VFX effect files (`.eff`, `.ptcl`). Dec
 
 ## Build
 
-From the repo root:
-
-```bash
-cargo build --release --bin effect_converter
-```
-
-Or from this directory:
+From the repo root or from this directory:
 
 ```bash
 cargo build --release --bin effect_converter
