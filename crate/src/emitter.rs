@@ -2018,13 +2018,23 @@ pub struct EmitterData {
         deserialize_with = "deserialize_base64"
     )]
     pub reserved: Vec<u8>,
-    #[serde(skip)]
+    // Version-gated fields, each read from the binary but only present at certain versions.
+    // C# declares all four and dumps with `NullValueHandling.Ignore`, so omitting them while
+    // null is what matches the reference exporter — skipping them outright does not: it drops
+    // them from the dump entirely, and the rebuild then writes empty strings and zero floats
+    // over whatever the file actually held. `namev40` carries the emitter's *name* above v40,
+    // where `name` is left None, so skipping it lost the name outright.
+    #[serde(rename = "Namev40")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub namev40: Option<String>,
-    #[serde(skip)]
+    #[serde(rename = "DepthMode")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub depth_mode: Option<String>,
-    #[serde(skip)]
+    #[serde(rename = "PassInfo")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pass_info: Option<String>,
-    #[serde(skip)]
+    #[serde(rename = "UnknownV36")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub unknown_v36: Option<Vec<f32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sampler3: Option<TextureSampler>,
@@ -2484,6 +2494,78 @@ mod tests {
             Some(EmitterCombinerVariant::V36(_)) => "V36",
             Some(EmitterCombinerVariant::V40(_)) => "V40",
             None => "None",
+        }
+    }
+
+    /// `Namev40`, `DepthMode`, `PassInfo` and `UnknownV36` are read from the binary only at
+    /// certain versions. They were `#[serde(skip)]`, so the dump dropped them and the rebuild
+    /// wrote empty strings and zero floats over them. Above v40 that included the emitter's
+    /// name, which lives in `namev40` rather than `name`.
+    #[test]
+    fn version_gated_fields_survive_json_roundtrip() {
+        for version in [22u16, 36, 41, 50] {
+            let mut data = zeroed_emitter_data(version);
+
+            // Only stamp what this version actually carries; the others stay None so the dump
+            // keeps omitting them, which is what matches the C# exporter.
+            if data.namev40.is_some() {
+                data.namev40 = Some("emitter_name_above_v40".to_string());
+            }
+            if data.depth_mode.is_some() {
+                data.depth_mode = Some("depth_mode".to_string());
+            }
+            if data.pass_info.is_some() {
+                data.pass_info = Some("pass_info".to_string());
+            }
+            if data.unknown_v36.is_some() {
+                data.unknown_v36 = Some(vec![1.5, -2.25, 3.75, 4.0]);
+            }
+
+            let json = serde_json::to_string(&data).expect("serialize emitter data");
+            let restored = EmitterData::from_json(&json, version).expect("from_json");
+
+            assert_eq!(
+                data.namev40, restored.namev40,
+                "version {version} lost Namev40 through JSON"
+            );
+            assert_eq!(
+                data.depth_mode, restored.depth_mode,
+                "version {version} lost DepthMode through JSON"
+            );
+            assert_eq!(
+                data.pass_info, restored.pass_info,
+                "version {version} lost PassInfo through JSON"
+            );
+            assert_eq!(
+                data.unknown_v36, restored.unknown_v36,
+                "version {version} lost UnknownV36 through JSON"
+            );
+            assert_eq!(
+                data.write(version).expect("write original"),
+                restored.write(version).expect("write restored"),
+                "version {version} write mismatch after JSON round-trip"
+            );
+        }
+    }
+
+    /// Below v41 these fields are absent, and the C# exporter dumps with
+    /// `NullValueHandling.Ignore`, so the keys must stay out of the JSON entirely.
+    #[test]
+    fn version_gated_fields_are_absent_when_unset() {
+        let value = serde_json::to_value(zeroed_emitter_data(22)).unwrap();
+        for key in ["Namev40", "DepthMode", "PassInfo", "UnknownV36"] {
+            assert!(
+                value.get(key).is_none(),
+                "v22 dump should not carry {key}, C# omits it"
+            );
+        }
+
+        let value = serde_json::to_value(zeroed_emitter_data(41)).unwrap();
+        for key in ["Namev40", "DepthMode", "PassInfo", "UnknownV36"] {
+            assert!(
+                value.get(key).is_some(),
+                "v41 dump should carry {key}, C# emits it"
+            );
         }
     }
 
