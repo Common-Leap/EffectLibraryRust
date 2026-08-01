@@ -162,7 +162,7 @@ impl NamcoEffectFile {
         }
 
         // Seek to the embedded PTCL chunk using the stored align value when present.
-        let pos = reader.seek(SeekFrom::Current(0))?;
+        let pos = reader.stream_position()?;
         let file_len = reader.seek(SeekFrom::End(0))?;
         reader.seek(SeekFrom::Start(pos))?;
 
@@ -176,7 +176,7 @@ impl NamcoEffectFile {
                 &external_model_names,
                 &external_bone_names,
             ) as u64;
-            ((pos + align - 1) / align) * align
+            pos.div_ceil(align) * align
         };
 
         if ptcl_offset >= file_len {
@@ -258,11 +258,7 @@ impl NamcoEffectFile {
         let mut list = Vec::new();
 
         for (i, entry) in self.entries.iter().enumerate() {
-            let entry_name = self
-                .entry_names
-                .get(i)
-                .map(|s| s.clone())
-                .unwrap_or_default();
+            let entry_name = self.entry_names.get(i).cloned().unwrap_or_default();
 
             let mut json_entry = JsonExportEntry {
                 name: entry_name,
@@ -294,7 +290,7 @@ impl NamcoEffectFile {
                     let bone_name = self
                         .external_bone_names
                         .get(var_idx)
-                        .map(|s| s.clone())
+                        .cloned()
                         .unwrap_or_default();
 
                     json_entry.variants.push(JsonExportVariant {
@@ -463,7 +459,7 @@ impl NamcoEffectFile {
         let current_size = data.len();
         let aligned_size = (current_size + chunk_align - 1) & !(chunk_align - 1);
         let padding = aligned_size - current_size;
-        data.extend(std::iter::repeat(0u8).take(padding));
+        data.extend(std::iter::repeat_n(0u8, padding));
 
         // Write PTCL data
         if let Some(ptcl) = &self.ptcl_file {

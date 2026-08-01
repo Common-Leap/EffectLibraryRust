@@ -1035,7 +1035,7 @@ impl StringTable {
             pool.extend_from_slice(key.as_bytes());
             pool.push(0);
             cursor += 2 + key.len() + 1;
-            while cursor % 2 != 0 {
+            while !cursor.is_multiple_of(2) {
                 pool.push(0);
                 cursor += 1;
             }
@@ -1071,25 +1071,13 @@ struct DictNode {
     key: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct DictTreeNode {
     bit_index: i32,
     data: BigUint,
     key: String,
     child: [usize; 2],
     parent: usize,
-}
-
-impl Default for DictTreeNode {
-    fn default() -> Self {
-        Self {
-            bit_index: 0,
-            data: BigUint::default(),
-            key: String::new(),
-            child: [0, 0],
-            parent: 0,
-        }
-    }
 }
 
 fn generate_dict_nodes(keys: &[&str]) -> Vec<DictNode> {
@@ -1300,7 +1288,7 @@ pub(crate) fn dict_name_bit(texture_name: &str, bit_index: i32) -> u32 {
 }
 
 pub(crate) fn compute_single_entry_dict_ref_bit(texture_name: &str) -> u32 {
-    let byte_len = texture_name.as_bytes().len();
+    let byte_len = texture_name.len();
     let max_bit = (byte_len * 8).max(8) as i32;
     for bit_index in 0..max_bit {
         if dict_name_bit(texture_name, bit_index) == 1 {

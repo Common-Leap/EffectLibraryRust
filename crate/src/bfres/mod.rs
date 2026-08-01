@@ -270,21 +270,21 @@ impl BfresFile {
             cursor.write_u16::<LittleEndian>(name_len).unwrap();
             cursor.write_all(name.as_bytes()).unwrap();
 
-            if name_len % 2 != 0 {
+            if !name_len.is_multiple_of(2) {
                 cursor.write_u8(0).unwrap();
             }
 
             let data_size = data.len() as u32;
             cursor.write_u32::<LittleEndian>(data_size).unwrap();
 
-            if name_len % 2 != 0 {
+            if !name_len.is_multiple_of(2) {
                 cursor.write_u8(0).unwrap();
             }
 
             cursor.write_all(data).unwrap();
 
             let current_pos = cursor.position() as usize;
-            if current_pos % 16 != 0 {
+            if !current_pos.is_multiple_of(16) {
                 let padding_needed = 16 - (current_pos % 16);
                 for _ in 0..padding_needed {
                     cursor.write_u8(0).unwrap();

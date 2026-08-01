@@ -366,7 +366,7 @@ impl StringTable {
             pool.extend_from_slice(key.as_bytes());
             pool.push(0);
             cursor += 2 + key.len() + 1;
-            while cursor % 2 != 0 {
+            while !cursor.is_multiple_of(2) {
                 pool.push(0);
                 cursor += 1;
             }

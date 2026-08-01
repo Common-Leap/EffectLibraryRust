@@ -63,14 +63,14 @@ impl ResourceCache {
         primitive_info: &'a crate::ptcl_file::PrimitiveInfo,
         id: u64,
     ) -> Option<&Vec<u8>> {
-        if !self.bfres.contains_key(&id) {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.bfres.entry(id) {
             let model_index =
                 crate::bfres::descriptor_index_for_id(&primitive_info.descriptors, id)?;
             let source = primitive_info.binary_data.as_ref()?;
             let data =
                 crate::bfres::export_single_model_with_session(bfres_session, source, model_index)
                     .ok()?;
-            self.bfres.insert(id, data);
+            e.insert(data);
         }
         self.bfres.get(&id)
     }
@@ -83,9 +83,10 @@ impl ResourceCache {
         let key = bnsh_cache_key(whole_data, variation_idx);
         if !self.bnsh.contains_key(&key) {
             let source_key = bnsh_source_key(whole_data);
-            if !self.bnsh_parsed.contains_key(&source_key) {
+            if let std::collections::hash_map::Entry::Vacant(e) = self.bnsh_parsed.entry(source_key)
+            {
                 if let Ok(whole) = crate::bnsh::BnshFile::read(whole_data) {
-                    self.bnsh_parsed.insert(source_key, whole);
+                    e.insert(whole);
                 }
             }
             let bytes = if let Some(whole) = self.bnsh_parsed.get(&source_key) {
@@ -105,10 +106,10 @@ impl ResourceCache {
         texture_name: &str,
         texture_id: u64,
     ) -> std::io::Result<&Vec<u8>> {
-        if !self.bntx.contains_key(&texture_id) {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.bntx.entry(texture_id) {
             let bytes =
                 crate::bntx::build_single_texture_bntx(global_bntx, texture_index, texture_name)?;
-            self.bntx.insert(texture_id, bytes);
+            e.insert(bytes);
         }
         Ok(self.bntx.get(&texture_id).expect("bntx cache populated"))
     }
@@ -323,11 +324,12 @@ pub fn serialize_ea_section_from_json(json: &str) -> std::io::Result<Vec<u8>> {
     let section: EmitterAnimationSection = serde_json::from_str(json)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
 
-    let mut data = Vec::new();
-    data.push(section.enable as u8);
-    data.push(section.loop_ as u8);
-    data.push(section.randomize_start_frame as u8);
-    data.push(section.reserved);
+    let mut data = vec![
+        section.enable as u8,
+        section.loop_ as u8,
+        section.randomize_start_frame as u8,
+        section.reserved,
+    ];
     data.write_all(&(section.key_frames.len() as u32).to_le_bytes())?;
     data.write_all(&section.loop_count.to_le_bytes())?;
     for key in &section.key_frames {
@@ -888,9 +890,7 @@ impl Dumper {
 
             // For now, just assign emitters in order
             // This is a simplified approach
-            if !groups.contains_key(&set_name) {
-                groups.insert(set_name, Vec::new());
-            }
+            groups.entry(set_name).or_insert_with(Vec::new);
         }
 
         // If we couldn't figure out the grouping, just put all emitters in the first group

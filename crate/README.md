@@ -2,7 +2,7 @@
 
 Rust library and CLI for Nintendo Switch VFX effect files (`.eff`, `.ptcl`). Decompiles archives into editable JSON/text assets and re-encodes them with byte-for-byte parity against the reference C# exporter.
 
-**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.2`**
+**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.3`**
 
 ## Build
 
@@ -29,7 +29,7 @@ cargo install effect_library
 
 ```toml
 [dependencies]
-effect_library = "1.1.2"
+effect_library = "1.1.3"
 ```
 
 ```rust
@@ -52,10 +52,13 @@ let bytes = ptcl.save();
 
 Submodules `bfres`, `bntx`, and `bnsh` expose load/save helpers for embedded asset pools — including `bfres::export_single_model_with_session` (one parse reused across many exports), `bfres::merge_model_files`, and `bntx::build_single_texture_bntx_public`.
 
-## What's new in 1.1.1
+## What's new in 1.1.3
 
-1.1.2 changed documentation only; the code below is what 1.1.1 shipped and is
-still current.
+1.1.3 is a maintenance release for current Rust toolchains. It removes strict
+Clippy warnings and modernizes equivalent standard-library operations without
+changing the file formats, public API, or intended output.
+
+## What's new in 1.1.1
 
 BFRES and BNSH now write relocation tables the game's own loader accepts, not merely tables that parse. Measured against 296 game BFRES pools, the container body is byte-exact for all 296 and 293 relocate the identical pointer slots, so exported and merged models keep rendering in-game.
 

@@ -58,25 +58,13 @@ fn save_string_ref(writer: &mut BinWriter, strings: &mut StringTable, value: &st
     writer.write_u32(0);
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct DictTreeNode {
     bit_index: i32,
     data: BigUint,
     key: String,
     child: [usize; 2],
     parent: usize,
-}
-
-impl Default for DictTreeNode {
-    fn default() -> Self {
-        Self {
-            bit_index: 0,
-            data: BigUint::default(),
-            key: String::new(),
-            child: [0, 0],
-            parent: 0,
-        }
-    }
 }
 
 fn generate_dict_nodes(keys: &[String]) -> Vec<DictNode> {

@@ -575,11 +575,7 @@ impl<'a> LoadCtx<'a> {
         let num_bone = self.reader.read_u16()?;
         skl.num_smooth_matrices = self.reader.read_u16()?;
         skl.num_rigid_matrices = self.reader.read_u16()?;
-        if self.version_major >= 9 {
-            self.reader.read_bytes(6)?;
-        } else {
-            self.reader.read_bytes(6)?;
-        }
+        self.reader.read_bytes(6)?;
 
         if mirror_offset != 0 {
             self.reader.seek(mirror_offset as usize)?;
@@ -604,8 +600,10 @@ impl<'a> LoadCtx<'a> {
     }
 
     fn load_bone(&mut self) -> BfresResult<Bone> {
-        let mut bone = Bone::default();
-        bone.name = self.reader.read_string_ref()?;
+        let mut bone = Bone {
+            name: self.reader.read_string_ref()?,
+            ..Default::default()
+        };
         let _user_data_offset = self.reader.read_switch_offset()?;
         let _user_data_dict = self.reader.read_switch_offset()?;
         if self.version_major > 9 {
@@ -682,9 +680,7 @@ impl<'a> LoadCtx<'a> {
         let num_mesh = self.reader.read_u8()?;
         let num_keys = self.reader.read_u8()?;
         shape.target_attrib_count = self.reader.read_u8()?;
-        if self.version_major <= 2 {
-            self.reader.read_u16()?;
-        } else if self.version_major >= 9 {
+        if self.version_major <= 2 || self.version_major >= 9 {
             self.reader.read_u16()?;
         } else {
             self.reader.read_bytes(6)?;
@@ -750,10 +746,10 @@ impl<'a> LoadCtx<'a> {
         self.reader.read_u16()?; // padding
 
         let sub_meshes = self.read_list(num_sub_mesh as usize, sub_mesh_offset, |ctx| {
-            let mut sm = SubMesh::default();
-            sm.offset = ctx.reader.read_u32()?;
-            sm.count = ctx.reader.read_u32()?;
-            Ok(sm)
+            Ok(SubMesh {
+                offset: ctx.reader.read_u32()?,
+                count: ctx.reader.read_u32()?,
+            })
         })?;
 
         let data_offset = self.file_data_offset(face_buffer_offset);
@@ -1030,14 +1026,15 @@ impl<'a> LoadCtx<'a> {
         }
 
         mat.texture_refs = self.load_strings(num_texture_ref as usize, texture_name_array)?;
-        if source_param_offset != 0 && shader_param_size != 0 {
-            if (source_param_offset as usize) <= self.reader.data.len() {
-                self.reader.seek(source_param_offset as usize)?;
-                mat.shader_param_data = self.reader.read_bytes(shader_param_size as usize)?;
-            }
+        if source_param_offset != 0
+            && shader_param_size != 0
+            && (source_param_offset as usize) <= self.reader.data.len()
+        {
+            self.reader.seek(source_param_offset as usize)?;
+            mat.shader_param_data = self.reader.read_bytes(shader_param_size as usize)?;
         }
         if volatile_flags_offset != 0 && num_shader_param > 0 {
-            let volatile_len = (num_shader_param as usize + 7) / 8;
+            let volatile_len = (num_shader_param as usize).div_ceil(8);
             if (volatile_flags_offset as usize) <= self.reader.data.len() {
                 self.reader.seek(volatile_flags_offset as usize)?;
                 mat.volatile_flags = self.reader.read_bytes(volatile_len)?;
@@ -1115,26 +1112,33 @@ impl<'a> LoadCtx<'a> {
     }
 
     fn load_shader_assign_data(&mut self) -> BfresResult<ShaderAssign> {
-        let mut sa = ShaderAssign::default();
-        sa.shader_archive_name = self.reader.read_string_ref()?;
-        sa.shading_model_name = self.reader.read_string_ref()?;
-        sa.attrib_assigns = self.load_dict_values_inline(|ctx| {
+        let shader_archive_name = self.reader.read_string_ref()?;
+        let shading_model_name = self.reader.read_string_ref()?;
+        let attrib_assigns = self.load_dict_values_inline(|ctx| {
             let value = ctx.reader.read_string_ref()?;
             Ok(ResString { value })
         })?;
-        sa.sampler_assigns = self.load_dict_values_inline(|ctx| {
+        let sampler_assigns = self.load_dict_values_inline(|ctx| {
             let value = ctx.reader.read_string_ref()?;
             Ok(ResString { value })
         })?;
-        sa.shader_options = self.load_dict_values_inline(|ctx| {
+        let shader_options = self.load_dict_values_inline(|ctx| {
             let value = ctx.reader.read_string_ref()?;
             Ok(ResString { value })
         })?;
-        sa.revision = self.reader.read_u32()?;
+        let revision = self.reader.read_u32()?;
         let _num_attrib = self.reader.read_u8()?;
         let _num_sampler = self.reader.read_u8()?;
         let _num_option = self.reader.read_u16()?;
-        Ok(sa)
+        Ok(ShaderAssign {
+            shader_archive_name,
+            shading_model_name,
+            revision,
+            attrib_assigns,
+            sampler_assigns,
+            shader_options,
+            ..Default::default()
+        })
     }
 
     fn load_render_info(&mut self) -> BfresResult<RenderInfo> {

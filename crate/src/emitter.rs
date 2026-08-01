@@ -1592,9 +1592,7 @@ impl EmitterCombinerVariant {
         }
 
         match Self::expected_kind(version) {
-            Some(CombinerKind::Legacy) => {
-                Ok(Some(EmitterCombinerVariant::Legacy(parse(value)?)))
-            }
+            Some(CombinerKind::Legacy) => Ok(Some(EmitterCombinerVariant::Legacy(parse(value)?))),
             Some(CombinerKind::V36) => Ok(Some(EmitterCombinerVariant::V36(parse(value)?))),
             Some(CombinerKind::V40) => Ok(Some(EmitterCombinerVariant::V40(parse(value)?))),
             None => Ok(None),
@@ -2054,32 +2052,32 @@ pub struct EmitterData {
 
 // ─── CombinerTemp ─────────────────────────────────────────────────
 
+type CombinerV40Fields = (
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    u8,
+    Option<i16>,
+    Option<u32>,
+    Option<u32>,
+);
+
 enum CombinerTemp {
     Legacy(EmitterCombiner),
     V36(EmitterCombinerV36),
-    V40(
-        (
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            u8,
-            Option<i16>,
-            Option<u32>,
-            Option<u32>,
-        ),
-    ),
+    V40(CombinerV40Fields),
 }
 
 impl EmitterData {
@@ -2383,10 +2381,8 @@ impl EmitterData {
             }
         }
 
-        if version >= 40 {
-            if data.namev40.is_none() {
-                data.namev40 = data.name.clone();
-            }
+        if version >= 40 && data.namev40.is_none() {
+            data.namev40 = data.name.clone();
         }
         Ok(data)
     }
@@ -2446,7 +2442,7 @@ mod tests {
             z: 3.0,
             time: 4.0,
         };
-        let value = serde_json::to_value(&key).unwrap();
+        let value = serde_json::to_value(key).unwrap();
         assert_eq!(value, json!({"X": 1.0, "Y": 2.0, "Z": 3.0, "Time": 4.0}));
     }
 

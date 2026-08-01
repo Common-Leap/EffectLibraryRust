@@ -138,6 +138,12 @@ fn main() {
     println!("  divergent      : {}", checked - exact - failed);
     println!("  failed         : {failed}");
     println!("\ntotal original bytes : {orig_total}");
-    println!("total merged bytes   : {merged_total} ({:+})", merged_total - orig_total);
-    println!("sum of split parts   : {parts_total} ({:+} vs original)", parts_total - orig_total);
+    println!(
+        "total merged bytes   : {merged_total} ({:+})",
+        merged_total - orig_total
+    );
+    println!(
+        "sum of split parts   : {parts_total} ({:+} vs original)",
+        parts_total - orig_total
+    );
 }

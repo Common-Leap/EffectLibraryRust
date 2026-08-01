@@ -159,25 +159,13 @@ struct DictNode {
     key: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct DictTreeNode {
     bit_index: i32,
     data: BigUint,
     key: String,
     child: [usize; 2],
     parent: usize,
-}
-
-impl Default for DictTreeNode {
-    fn default() -> Self {
-        Self {
-            bit_index: 0,
-            data: BigUint::default(),
-            key: String::new(),
-            child: [0, 0],
-            parent: 0,
-        }
-    }
 }
 
 impl BinWriter {
@@ -391,7 +379,7 @@ impl RelocationTable {
                     let padding = stride.saturating_sub(span) / 8;
                     if groups[index + 1].1 == offset_count
                         && stride >= span
-                        && stride % 8 == 0
+                        && stride.is_multiple_of(8)
                         && padding <= u8::MAX as usize
                     {
                         let mut next = index + 1;
@@ -758,19 +746,18 @@ impl BnshFile {
                 writer.write_zeroes(16);
             }
 
-            for stage_index in 0..SHADER_STAGE_COUNT {
-                if let Some(code) = &program.stages[stage_index] {
+            for (code, &control_code_offset_position) in
+                program.stages.iter().zip(&control_code_offset_positions)
+            {
+                if let Some(code) = code {
                     if !code.control_code.is_empty() {
                         if let Some(saved_offset) = control_code_blocks.get(&code.control_code) {
-                            writer.write_offset_to(
-                                control_code_offset_positions[stage_index],
-                                *saved_offset,
-                            );
+                            writer.write_offset_to(control_code_offset_position, *saved_offset);
                         } else {
                             writer.align_bytes(8);
                             let offset = writer.position();
                             control_code_blocks.insert(code.control_code.clone(), offset);
-                            writer.write_offset(control_code_offset_positions[stage_index]);
+                            writer.write_offset(control_code_offset_position);
                             writer.write_bytes(&code.control_code);
                         }
                     }
@@ -778,12 +765,16 @@ impl BnshFile {
             }
 
             let mut pending_reflections = Vec::new();
-            for stage_index in 0..SHADER_STAGE_COUNT {
-                let Some(reflection) = &program.reflections[stage_index] else {
+            for (reflection, &reflection_stage_offset_position) in program
+                .reflections
+                .iter()
+                .zip(&reflection_stage_offset_positions)
+            {
+                let Some(reflection) = reflection else {
                     continue;
                 };
                 writer.align_bytes(8);
-                writer.write_offset(reflection_stage_offset_positions[stage_index]);
+                writer.write_offset(reflection_stage_offset_position);
                 relocation_table.save_writer_entry(&writer, 5, 1, 0, 0);
                 let input_offset_pos = writer.save_offset();
                 let output_offset_pos = writer.save_offset();

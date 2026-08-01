@@ -259,7 +259,7 @@ impl SaveCtx {
         let scene_anim_pos = self.save_offset_slot();
         let scene_anim_dict_pos = self.save_offset_slot();
 
-        if file.models.len() > 0 {
+        if !file.models.is_empty() {
             self.rlt
                 .save_entry(self.writer.position(), 1, 1, 0, SECTION4);
         }
@@ -493,7 +493,7 @@ impl SaveCtx {
 
     fn write_model_block(&mut self, model: &Model, version_major: u32) {
         let slots = *self.model_slots();
-        if model.skeleton.bones.len() > 0 {
+        if !model.skeleton.bones.is_empty() {
             self.rlt.save_entry(
                 self.writer.position(),
                 3,
@@ -848,7 +848,7 @@ impl SaveCtx {
                 attr,
                 attr_dict,
                 unk,
-                unk2: unk2,
+                unk2,
                 sizes,
                 strides,
             });
@@ -1108,7 +1108,7 @@ impl SaveCtx {
     }
 
     fn write_render_info_data(&mut self, mat: &Material) {
-        let slots: Vec<usize> = self.render_info_data_slots.drain(..).collect();
+        let slots: Vec<usize> = std::mem::take(&mut self.render_info_data_slots);
         let infos: Vec<&RenderInfo> = mat.render_infos.values().collect();
         let string_count: u32 = infos
             .iter()
@@ -1281,7 +1281,7 @@ impl SaveCtx {
         let mut estimated_len = 0usize;
         for key in &keys {
             estimated_len += 2 + key.len() + 1;
-            if (estimated_len % 2) != 0 {
+            if !estimated_len.is_multiple_of(2) {
                 estimated_len += 1;
             }
         }
@@ -1314,7 +1314,7 @@ impl SaveCtx {
         for (_, model) in &file.models {
             for (_, shape) in &model.shapes {
                 for mesh in &shape.meshes {
-                    if self.writer.position() % 8 != 0 {
+                    if !self.writer.position().is_multiple_of(8) {
                         self.writer.align_bytes(8);
                     }
                     self.writer.write_bytes(&mesh.index_data);
@@ -1333,7 +1333,7 @@ impl SaveCtx {
                     8
                 };
                 for buf in &vb.buffers {
-                    if self.writer.position() % align != 0 {
+                    if !self.writer.position().is_multiple_of(align) {
                         self.writer.align_bytes(align);
                     }
                     self.writer.write_bytes(buf);
@@ -1364,7 +1364,7 @@ impl SaveCtx {
                 let align = shape_gpu_alignment(model, shape);
                 for mesh in &shape.meshes {
                     size += mesh.index_data.len();
-                    if size % align != 0 {
+                    if !size.is_multiple_of(align) {
                         size += align - (size % align);
                     }
                 }
@@ -1377,14 +1377,14 @@ impl SaveCtx {
                 };
                 for buf in &vb.buffers {
                     size += buf.len();
-                    if size % align != 0 {
+                    if !size.is_multiple_of(align) {
                         size += align - (size % align);
                     }
                 }
             }
         }
         let align = file.data_alignment();
-        if size % align != 0 {
+        if !size.is_multiple_of(align) {
             size += align - (size % align);
         }
         size
@@ -1473,7 +1473,7 @@ fn align_up(value: u32, align: u32) -> u32 {
     if align == 0 {
         return value;
     }
-    if value % align != 0 {
+    if !value.is_multiple_of(align) {
         value + (align - (value % align))
     } else {
         value

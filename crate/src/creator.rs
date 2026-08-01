@@ -380,7 +380,7 @@ fn ordered_subdirs(parent: &Path, order_file_name: &str) -> io::Result<Vec<PathB
                 .unwrap_or(-1)
         });
     } else {
-        dirs.sort_by(|left, right| dir_name(left).cmp(&dir_name(right)));
+        dirs.sort_by_key(|left| dir_name(left));
     }
 
     Ok(dirs)

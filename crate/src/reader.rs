@@ -322,7 +322,7 @@ impl<R: Read + Seek> PtclReader<R> {
 
     /// Reads boolean bits from i64 bitflags.
     pub fn read_bool_bits(&mut self, count: usize) -> Vec<bool> {
-        let num_i64 = (count + 63) / 64;
+        let num_i64 = count.div_ceil(64);
         let bit_flags: Vec<i64> = (0..num_i64).map(|_| self.read_i64()).collect();
         let mut booleans = Vec::with_capacity(count);
         let mut idx = 0;
@@ -364,9 +364,9 @@ impl<R: Read + Seek> PtclReader<R> {
 
         if exp == 0 {
             if sign == 0 {
-                frac * 0.00006103515625
+                frac * 0.000_061_035_156
             } else {
-                -(frac * 0.00006103515625)
+                -(frac * 0.000_061_035_156)
             }
         } else {
             let e = exp - 15;
@@ -385,7 +385,7 @@ impl<R: Read + Seek> PtclReader<R> {
 pub trait SeekExt: Seek {
     fn align_to(&mut self, alignment: u64) -> std::io::Result<u64> {
         let pos = self.stream_position()?;
-        let aligned = ((pos + alignment - 1) / alignment) * alignment;
+        let aligned = pos.div_ceil(alignment) * alignment;
         if aligned != pos {
             self.seek(SeekFrom::Start(aligned))?;
         }
