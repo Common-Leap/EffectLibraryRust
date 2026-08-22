@@ -908,15 +908,21 @@ fn serialize_emitter_set(
         output.extend_from_slice(&emitter_set.unknown6.unwrap_or(0).to_le_bytes());
     }
 
-    let child_start = output.len();
-    patch_child_offset(output, start, child_start);
-    for (idx, emitter) in emitter_set.emitters.iter().enumerate() {
-        serialize_emitter(
-            output,
-            emitter,
-            vfx_version,
-            idx + 1 == emitter_set.emitters.len(),
-        );
+    // NONE is meaningful here. The game-side ESET reader does not safely accept a non-NONE
+    // child offset when the set has no children: it can continue at the following ESET and make
+    // an intentionally empty emitter set inherit that set's first emitter. Leave the header's
+    // initialized NONE offset untouched for an empty set.
+    if !emitter_set.emitters.is_empty() {
+        let child_start = output.len();
+        patch_child_offset(output, start, child_start);
+        for (idx, emitter) in emitter_set.emitters.iter().enumerate() {
+            serialize_emitter(
+                output,
+                emitter,
+                vfx_version,
+                idx + 1 == emitter_set.emitters.len(),
+            );
+        }
     }
 
     let section_size = (output.len() - start) as u32;
@@ -1423,6 +1429,9 @@ impl PtclFile {
 
 #[cfg(test)]
 mod tests {
+    use super::{serialize_emitter_set, NONE_U32};
+    use crate::structs::EmitterSet;
+
     #[test]
     fn csharp_descriptor_name_order_matches_culture_sort() {
         assert_eq!(
@@ -1433,5 +1442,23 @@ mod tests {
             super::csharp_descriptor_name_order("ef_cmn_fire_indirect01", "ef_cmn_fire05"),
             std::cmp::Ordering::Less,
         );
+    }
+
+    #[test]
+    fn empty_emitter_set_keeps_its_children_offset_none() {
+        let set = EmitterSet {
+            name: "empty".into(),
+            unknown1: None,
+            unknown2: None,
+            unknown3: None,
+            unknown4: None,
+            unknown5: None,
+            unknown6: None,
+            emitters: Vec::new(),
+        };
+        let mut output = Vec::new();
+        let start = serialize_emitter_set(&mut output, &set, 0x2200, true);
+        let children_offset = u32::from_le_bytes(output[start + 8..start + 12].try_into().unwrap());
+        assert_eq!(children_offset, NONE_U32);
     }
 }

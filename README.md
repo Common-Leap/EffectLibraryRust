@@ -2,7 +2,12 @@
 
 Rust library and CLI for loading and saving Nintendo Switch VFX effect files (`.eff`, `.ptcl`). Decompiles `.eff` archives into editable JSON/text assets and re-encodes them with byte-for-byte parity against the reference C# exporter.
 
-**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.3`**
+**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.4`**
+
+## What's new in 1.1.4
+
+Empty emitter sets now retain their `NONE` child offset when written. This prevents the game
+from reading the next emitter set as children of an intentionally empty set.
 
 ## What's new in 1.1.3
 
@@ -69,7 +74,7 @@ Add a dependency from [crates.io](https://crates.io/crates/effect_library):
 
 ```toml
 [dependencies]
-effect_library = "1.1.3"
+effect_library = "1.1.4"
 ```
 
 Or use a path/git checkout when working on this repo:

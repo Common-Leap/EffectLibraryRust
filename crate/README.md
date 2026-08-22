@@ -2,7 +2,7 @@
 
 Rust library and CLI for Nintendo Switch VFX effect files (`.eff`, `.ptcl`). Decompiles archives into editable JSON/text assets and re-encodes them with byte-for-byte parity against the reference C# exporter.
 
-**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.3`**
+**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.4`**
 
 ## Build
 
@@ -29,7 +29,7 @@ cargo install effect_library
 
 ```toml
 [dependencies]
-effect_library = "1.1.3"
+effect_library = "1.1.4"
 ```
 
 ```rust
@@ -51,6 +51,11 @@ let bytes = ptcl.save();
 ```
 
 Submodules `bfres`, `bntx`, and `bnsh` expose load/save helpers for embedded asset pools — including `bfres::export_single_model_with_session` (one parse reused across many exports), `bfres::merge_model_files`, and `bntx::build_single_texture_bntx_public`.
+
+## What's new in 1.1.4
+
+Empty emitter sets keep their `NONE` child offset when saved. The game's ESET reader can
+otherwise follow that offset into the next set and inherit emitters that do not belong there.
 
 ## What's new in 1.1.3
 
