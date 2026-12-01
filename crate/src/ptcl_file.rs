@@ -88,6 +88,22 @@ pub struct ShaderInfo {
     pub compute_section_offset: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub variations: Vec<ShaderVariation>,
+    /// The shader section as the file holds it, for the layout of vfx 51 and later: `GRSN`
+    /// carries no archive of its own but a chain of blocks (`GRSR` graphics shaders, `GRRE`,
+    /// `GRSC` compute shaders, `GRCE`) whose reflection tables are not described by their headers.
+    /// Written back verbatim, at the same offset modulo 4096, so every archive in it stays
+    /// aligned. `binary_data` and `compute_binary` are read out of it for inspection.
+    #[serde(skip)]
+    pub nested: Option<NestedShaders>,
+}
+
+/// A shader section kept as the file wrote it; see [`ShaderInfo::nested`].
+#[derive(Debug, Clone)]
+pub struct NestedShaders {
+    /// The section from its header to its end.
+    pub raw: Vec<u8>,
+    /// Where it started, modulo 4096.
+    pub phase: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -501,6 +517,13 @@ fn parse_shader_info<R: Read + Seek>(
         None
     };
 
+    if header.children_offset != NONE_U32 {
+        reader.seek(SeekFrom::Start(section_start + header.children_offset as u64))?;
+        let (first, _) = SectionHeader::read(reader)?;
+        if first.magic != "GRSC" {
+            return parse_nested_shader_info(reader, header, section_start);
+        }
+    }
     let (compute_binary, compute_section_offset) = if header.children_offset != NONE_U32 {
         reader.seek(SeekFrom::Start(
             section_start + header.children_offset as u64,
@@ -528,6 +551,60 @@ fn parse_shader_info<R: Read + Seek>(
         section_offset: section_start,
         compute_section_offset,
         variations: Vec::new(),
+        nested: None,
+    })
+}
+
+/// The vfx 51+ shader section: a chain of child blocks under an empty `GRSN`. The graphics
+/// archive is `GRSR`'s binary and the compute archive `GRSC`'s; the section itself is kept whole.
+fn parse_nested_shader_info<R: Read + Seek>(
+    reader: &mut R,
+    header: &SectionHeader,
+    section_start: u64,
+) -> io::Result<ShaderInfo> {
+    let mut binary_data = None;
+    let mut compute_binary = None;
+    let mut compute_section_offset = None;
+    let mut at = section_start + header.children_offset as u64;
+    loop {
+        reader.seek(SeekFrom::Start(at))?;
+        let (child, child_start) = SectionHeader::read(reader)?;
+        let binary = if child.binary_offset != NONE_U32 && child.size > 0 {
+            reader.seek(SeekFrom::Start(child_start + child.binary_offset as u64))?;
+            Some(reader.read_bytes(child.size as usize)?)
+        } else {
+            None
+        };
+        match child.magic.as_str() {
+            "GRSR" => binary_data = binary,
+            "GRSC" => {
+                compute_binary = binary;
+                compute_section_offset = Some(child_start);
+            }
+            _ => {}
+        }
+        if child.next_section_offset == NONE_U32 {
+            break;
+        }
+        at = child_start + child.next_section_offset as u64;
+    }
+    let end = if header.next_section_offset != NONE_U32 {
+        section_start + header.next_section_offset as u64
+    } else {
+        reader.seek(SeekFrom::End(0))?
+    };
+    reader.seek(SeekFrom::Start(section_start))?;
+    let raw = reader.read_bytes((end - section_start) as usize)?;
+    Ok(ShaderInfo {
+        binary_data,
+        compute_binary,
+        section_offset: section_start,
+        compute_section_offset,
+        variations: Vec::new(),
+        nested: Some(NestedShaders {
+            raw,
+            phase: (section_start % 4096) as usize,
+        }),
     })
 }
 
@@ -694,6 +771,16 @@ fn parse_emitter<R: Read + Seek>(
     ))
 }
 
+/// Bytes an emitter set's name takes: 64 before vfx 40, 96 from it, as an emitter's own name
+/// (`EmitterData::namev40`). Tears of the Kingdom (51) and Wonder (52) are measured.
+fn set_name_len(vfx_version: u16) -> usize {
+    if vfx_version < 40 {
+        64
+    } else {
+        96
+    }
+}
+
 fn parse_emitter_set<R: Read + Seek>(
     reader: &mut R,
     ptcl_header: &BinaryHeader,
@@ -705,11 +792,21 @@ fn parse_emitter_set<R: Read + Seek>(
 
     reader.seek(SeekFrom::Start(start + header.binary_offset as u64))?;
     let _padding = reader.read_bytes(16)?;
-    let name = read_fixed_string(reader, 64)?;
-    let _emitter_count = reader.read_u32_le()?;
-    let _zero0 = reader.read_u32_le()?;
-    let _zero1 = reader.read_u32_le()?;
-    let _zero2 = reader.read_u32_le()?;
+    let name = read_fixed_string(reader, set_name_len(ptcl_header.vfx_version))?;
+    let count_word = reader.read_u32_le()?;
+    let words = [
+        reader.read_u32_le()?,
+        reader.read_u32_le()?,
+        reader.read_u32_le()?,
+    ];
+    let extra = crate::structs::EmitterSetExtra {
+        count_high: if ptcl_header.vfx_version >= 40 {
+            (count_word >> 16) as u16
+        } else {
+            0
+        },
+        words,
+    };
     let unknown1 = (ptcl_header.vfx_version >= 0x16)
         .then(|| reader.read_u32_le())
         .transpose()?;
@@ -749,6 +846,7 @@ fn parse_emitter_set<R: Read + Seek>(
     Ok((
         EmitterSet {
             name,
+            extra,
             unknown1,
             unknown2,
             unknown3,
@@ -881,11 +979,12 @@ fn serialize_emitter_set(
     patch_binary_offset(output, start, binary_start);
     output.extend_from_slice(&[0u8; 16]);
     let name_start = output.len();
+    let name_len = set_name_len(vfx_version);
     output.extend_from_slice(emitter_set.name.as_bytes());
-    if output.len() < name_start + 64 {
-        output.resize(name_start + 64, 0);
+    if output.len() < name_start + name_len {
+        output.resize(name_start + name_len, 0);
     } else {
-        output.truncate(name_start + 64);
+        output.truncate(name_start + name_len);
     }
     let child_count = emitter_set.emitters.len()
         + emitter_set
@@ -893,10 +992,11 @@ fn serialize_emitter_set(
             .iter()
             .map(|emitter| emitter.children.len())
             .sum::<usize>();
-    output.extend_from_slice(&(child_count as u32).to_le_bytes());
-    output.extend_from_slice(&0u32.to_le_bytes());
-    output.extend_from_slice(&0u32.to_le_bytes());
-    output.extend_from_slice(&0u32.to_le_bytes());
+    let count_word = (child_count as u32) | (u32::from(emitter_set.extra.count_high) << 16);
+    output.extend_from_slice(&count_word.to_le_bytes());
+    for word in emitter_set.extra.words {
+        output.extend_from_slice(&word.to_le_bytes());
+    }
     if vfx_version >= 0x16 {
         output.extend_from_slice(&emitter_set.unknown1.unwrap_or(0).to_le_bytes());
         output.extend_from_slice(&emitter_set.unknown2.unwrap_or(0).to_le_bytes());
@@ -1085,6 +1185,25 @@ fn serialize_shader_info_section(
     shader_info: &ShaderInfo,
     is_last: bool,
 ) -> usize {
+    if let Some(nested) = &shader_info.nested {
+        // The header goes where the section falls; its children go at the offset modulo 4096
+        // they had, so every archive in them stays 4096-aligned. Their own offsets are relative
+        // to themselves and need no change.
+        let start = output.len();
+        output.extend_from_slice(&nested.raw[..0x20]);
+        let child = u32::from_le_bytes(nested.raw[8..12].try_into().unwrap()) as usize;
+        if child != NONE_U32 as usize && child < nested.raw.len() {
+            let phase = (nested.phase + child) % 4096;
+            let pad = (phase + 4096 - output.len() % 4096) % 4096;
+            output.resize(output.len() + pad, 0);
+            let child_start = output.len();
+            patch_child_offset(output, start, child_start);
+            output.extend_from_slice(&nested.raw[child..]);
+        }
+        let next_start = (!is_last).then_some(output.len());
+        patch_next_offset(output, start, next_start);
+        return start;
+    }
     let start = write_section_header(output, "GRSN");
     let mut grsc_start = None;
 
@@ -1448,6 +1567,7 @@ mod tests {
     fn empty_emitter_set_keeps_its_children_offset_none() {
         let set = EmitterSet {
             name: "empty".into(),
+            extra: Default::default(),
             unknown1: None,
             unknown2: None,
             unknown3: None,

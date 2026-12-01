@@ -356,11 +356,17 @@ pub struct EmitterStatic {
     pub color1_loop_rate: f32,
     pub alpha1_loop_rate: f32,
     pub scale_loop_rate: f32,
+    /// Version 52 and later: the loop rates of four more channels.
+    #[serde(rename = "LoopRateExtra", default)]
+    pub loop_rate_extra: [f32; 4],
     pub color0_loop_random: f32,
     pub alpha0_loop_random: f32,
     pub color1_loop_random: f32,
     pub alpha1_loop_random: f32,
     pub scale_loop_random: f32,
+    /// Version 52 and later: the loop randoms of four more channels.
+    #[serde(rename = "LoopRandomExtra", default)]
+    pub loop_random_extra: [f32; 4],
     pub unknown3: f32,
     pub unknown4: f32,
     #[serde(rename = "GravityDirX")]
@@ -551,6 +557,24 @@ pub struct EmitterStatic {
     pub unknown7: Option<[f32; 16]>,
 }
 
+fn read_f32s_from<R: Read>(reader: &mut R, version: u16, from: u16) -> std::io::Result<[f32; 4]> {
+    let mut out = [0.0; 4];
+    if version >= from {
+        for v in &mut out {
+            *v = reader.read_f32_le()?;
+        }
+    }
+    Ok(out)
+}
+
+fn read_u8s_from<R: Read>(reader: &mut R, version: u16, from: u16) -> std::io::Result<[u8; 4]> {
+    let mut out = [0; 4];
+    if version >= from {
+        reader.read_exact(&mut out)?;
+    }
+    Ok(out)
+}
+
 impl EmitterStatic {
     pub fn read<R: Read>(reader: &mut R, version: u16) -> std::io::Result<Self> {
         let has_ge_50 = |v: u16| version_check(Some((VersionCompare::GreaterOrEqual, 50)), v);
@@ -594,11 +618,13 @@ impl EmitterStatic {
             color1_loop_rate: reader.read_f32_le()?,
             alpha1_loop_rate: reader.read_f32_le()?,
             scale_loop_rate: reader.read_f32_le()?,
+            loop_rate_extra: read_f32s_from(reader, version, 52)?,
             color0_loop_random: reader.read_f32_le()?,
             alpha0_loop_random: reader.read_f32_le()?,
             color1_loop_random: reader.read_f32_le()?,
             alpha1_loop_random: reader.read_f32_le()?,
             scale_loop_random: reader.read_f32_le()?,
+            loop_random_extra: read_f32s_from(reader, version, 52)?,
             unknown3: reader.read_f32_le()?,
             unknown4: reader.read_f32_le()?,
             gravity_dir_x: reader.read_f32_le()?,
@@ -1253,6 +1279,9 @@ pub struct ParticleData {
     pub loop_alpha1: bool,
     #[serde(rename = "ScaleLoop")]
     pub scale_loop: bool,
+    /// Version 52 and later: four more channels' loop switches.
+    #[serde(rename = "LoopExtra", default)]
+    pub loop_extra: [u8; 4],
     #[serde(rename = "LoopRandomColor0")]
     pub loop_random_color0: bool,
     #[serde(rename = "LoopRandomAlpha0")]
@@ -1263,6 +1292,9 @@ pub struct ParticleData {
     pub loop_random_alpha1: bool,
     #[serde(rename = "ScaleLoopRandom")]
     pub scale_loop_random: bool,
+    /// Version 52 and later: four more channels' loop random switches.
+    #[serde(rename = "LoopRandomExtra", default)]
+    pub loop_random_extra: [u8; 4],
     #[serde(rename = "PrimFlag1")]
     pub prim_flag1: u8,
     #[serde(rename = "PrimFlag2")]
@@ -1289,6 +1321,12 @@ pub struct ParticleData {
     pub alpha1_loop_rate16: i16,
     #[serde(rename = "ScaleLoopRate16")]
     pub scale_loop_rate16: i16,
+    /// Version 50 and later: the block's alignment after the short loop rates.
+    #[serde(rename = "LoopRatePadding", default)]
+    pub loop_rate_padding: u16,
+    /// Version 52 and later: four more channels' loop rates.
+    #[serde(rename = "LoopRateExtra", default)]
+    pub loop_rate_extra: [i32; 4],
 }
 
 impl ParticleData {
@@ -1324,11 +1362,13 @@ impl ParticleData {
             loop_color1: reader.read_u8()? != 0,
             loop_alpha1: reader.read_u8()? != 0,
             scale_loop: reader.read_u8()? != 0,
+            loop_extra: read_u8s_from(reader, version, 52)?,
             loop_random_color0: reader.read_u8()? != 0,
             loop_random_alpha0: reader.read_u8()? != 0,
             loop_random_color1: reader.read_u8()? != 0,
             loop_random_alpha1: reader.read_u8()? != 0,
             scale_loop_random: reader.read_u8()? != 0,
+            loop_random_extra: read_u8s_from(reader, version, 52)?,
             prim_flag1: reader.read_u8()?,
             prim_flag2: reader.read_u8()?,
             color0_loop_rate: if has_lt_50 { reader.read_i32_le()? } else { 0 },
@@ -1341,6 +1381,17 @@ impl ParticleData {
             color1_loop_rate16: if has_ge_50 { reader.read_i16_le()? } else { 0 },
             alpha1_loop_rate16: if has_ge_50 { reader.read_i16_le()? } else { 0 },
             scale_loop_rate16: if has_ge_50 { reader.read_i16_le()? } else { 0 },
+            loop_rate_padding: if has_ge_50 { reader.read_u16_le()? } else { 0 },
+            loop_rate_extra: if version >= 52 {
+                [
+                    reader.read_i32_le()?,
+                    reader.read_i32_le()?,
+                    reader.read_i32_le()?,
+                    reader.read_i32_le()?,
+                ]
+            } else {
+                [0; 4]
+            },
         })
     }
 }
@@ -2031,6 +2082,10 @@ pub struct EmitterData {
     #[serde(rename = "PassInfo")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pass_info: Option<String>,
+    /// The word after `pass_info` from vfx 41 (0 to 12 in Tears of the Kingdom). It used to be
+    /// read as the last four bytes of `pass_info` and lost on writing.
+    #[serde(rename = "PassValue", default, skip_serializing_if = "Option::is_none")]
+    pub pass_value: Option<u32>,
     #[serde(rename = "UnknownV36")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unknown_v36: Option<Vec<f32>>,
@@ -2135,11 +2190,9 @@ impl EmitterData {
             let tex_alpha2_input_type = reader.read_u8()?;
             let primitive_color_input_type = reader.read_u8()?;
             let primitive_alpha_input_type = reader.read_u8()?;
-            let padding = if version >= 50 {
-                Some(reader.read_i16_le()?)
-            } else {
-                None
-            };
+            // From 50 on the block is 24 bytes, eight-aligned: the two bytes before it are the
+            // particle block's alignment (ParticleData::loop_rate_padding).
+            let padding = None;
             let padding2_opt = if version >= 50 {
                 Some(reader.read_u32_le()?)
             } else {
@@ -2230,13 +2283,14 @@ impl EmitterData {
         };
         let action = ActionInfo::read(reader, version)?;
 
-        let (depth_mode, pass_info) = if has_gt_40 {
+        let (depth_mode, pass_info, pass_value) = if has_gt_40 {
             (
-                Some(reader.read_string(16)?.replace('\0', "")),
-                Some(reader.read_string(52)?.replace('\0', "")),
+                Some(reader.read_string(16)?.trim_end_matches('\0').to_string()),
+                Some(reader.read_string(48)?.trim_end_matches('\0').to_string()),
+                Some(reader.read_u32_le()?),
             )
         } else {
-            (None, None)
+            (None, None, None)
         };
 
         let particle_velocity = ParticleVelocityInfo::read(reader)?;
@@ -2312,6 +2366,7 @@ impl EmitterData {
             namev40,
             depth_mode,
             pass_info,
+            pass_value,
             unknown_v36,
             particle_fluctuation: Some(particle_fluctuation),
             sampler0: Some(sampler0),

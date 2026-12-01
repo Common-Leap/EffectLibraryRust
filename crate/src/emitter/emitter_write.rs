@@ -180,11 +180,21 @@ impl EmitterStatic {
         writer.write_f32_le(self.color1_loop_rate)?;
         writer.write_f32_le(self.alpha1_loop_rate)?;
         writer.write_f32_le(self.scale_loop_rate)?;
+        if version >= 52 {
+            for v in self.loop_rate_extra {
+                writer.write_f32_le(v)?;
+            }
+        }
         writer.write_f32_le(self.color0_loop_random)?;
         writer.write_f32_le(self.alpha0_loop_random)?;
         writer.write_f32_le(self.color1_loop_random)?;
         writer.write_f32_le(self.alpha1_loop_random)?;
         writer.write_f32_le(self.scale_loop_random)?;
+        if version >= 52 {
+            for v in self.loop_random_extra {
+                writer.write_f32_le(v)?;
+            }
+        }
         writer.write_f32_le(self.unknown3)?;
         writer.write_f32_le(self.unknown4)?;
         writer.write_f32_le(self.gravity_dir_x)?;
@@ -540,11 +550,21 @@ impl ParticleData {
         write_bool_u8(writer, self.loop_color1)?;
         write_bool_u8(writer, self.loop_alpha1)?;
         write_bool_u8(writer, self.scale_loop)?;
+        if version >= 52 {
+            for v in self.loop_extra {
+                writer.write_u8(v)?;
+            }
+        }
         write_bool_u8(writer, self.loop_random_color0)?;
         write_bool_u8(writer, self.loop_random_alpha0)?;
         write_bool_u8(writer, self.loop_random_color1)?;
         write_bool_u8(writer, self.loop_random_alpha1)?;
         write_bool_u8(writer, self.scale_loop_random)?;
+        if version >= 52 {
+            for v in self.loop_random_extra {
+                writer.write_u8(v)?;
+            }
+        }
         writer.write_u8(self.prim_flag1)?;
         writer.write_u8(self.prim_flag2)?;
         if version_check(Some((VersionCompare::Less, 50)), version) {
@@ -576,6 +596,12 @@ impl ParticleData {
         }
         if version_check(Some((VersionCompare::GreaterOrEqual, 50)), version) {
             writer.write_i16_le(self.scale_loop_rate16)?;
+            writer.write_u16_le(self.loop_rate_padding)?;
+        }
+        if version >= 52 {
+            for v in self.loop_rate_extra {
+                writer.write_i32_le(v)?;
+            }
         }
         Ok(())
     }
@@ -806,7 +832,8 @@ impl EmitterData {
 
         if has_gt_40 {
             buf.write_fixed_string(self.depth_mode.as_deref().unwrap_or(""), 16)?;
-            buf.write_fixed_string(self.pass_info.as_deref().unwrap_or(""), 52)?;
+            buf.write_fixed_string(self.pass_info.as_deref().unwrap_or(""), 48)?;
+            buf.write_u32_le(self.pass_value.unwrap_or(0))?;
         }
 
         self.particle_velocity.write(&mut buf)?;
@@ -914,7 +941,6 @@ impl CombinedEmitterCombinerV40 {
         writer.write_u8(self.primitive_color_input_type)?;
         writer.write_u8(self.primitive_alpha_input_type)?;
         if version >= 50 {
-            writer.write_i16_le(self.padding.unwrap_or(0))?;
             writer.write_u32_le(self.padding2_opt.unwrap_or(0))?;
             writer.write_u32_le(self.padding3.unwrap_or(0))?;
         }

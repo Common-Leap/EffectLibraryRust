@@ -257,7 +257,19 @@ pub struct EmitterSet {
     pub unknown5: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unknown6: Option<u32>,
+    /// What the set's header holds besides the count, kept so a rewrite does not zero it.
+    #[serde(skip)]
+    pub extra: EmitterSetExtra,
     pub emitters: Vec<Emitter>,
+}
+
+/// The parts of an emitter set's header no field above names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EmitterSetExtra {
+    /// The high half of the count word from vfx 40: Wonder (52) keeps a 4 there on some sets.
+    pub count_high: u16,
+    /// The three words after the count.
+    pub words: [u32; 3],
 }
 
 #[derive(Debug, Clone, Serialize)]

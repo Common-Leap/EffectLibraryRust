@@ -236,6 +236,7 @@ impl RebuildState {
                 section_offset: saved_shader.map(|info| info.section_offset).unwrap_or(0),
                 compute_section_offset: saved_shader.and_then(|info| info.compute_section_offset),
                 variations: Vec::new(),
+                nested: saved_shader.and_then(|info| info.nested.clone()),
             });
         }
 
@@ -275,6 +276,7 @@ impl Creator {
             let set_name = dir_name(&set_dir);
             let mut emitter_set = EmitterSet {
                 name: set_name.clone(),
+                extra: Default::default(),
                 unknown1: None,
                 unknown2: None,
                 unknown3: None,
