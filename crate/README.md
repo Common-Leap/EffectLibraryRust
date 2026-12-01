@@ -2,7 +2,7 @@
 
 Rust library and CLI for Nintendo Switch VFX effect files (`.eff`, `.ptcl`). Decompiles archives into editable JSON/text assets and re-encodes them with byte-for-byte parity against the reference C# exporter.
 
-**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.4`**
+**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.5`**
 
 ## Build
 
@@ -29,7 +29,7 @@ cargo install effect_library
 
 ```toml
 [dependencies]
-effect_library = "1.1.4"
+effect_library = "1.1.5"
 ```
 
 ```rust
@@ -51,6 +51,17 @@ let bytes = ptcl.save();
 ```
 
 Submodules `bfres`, `bntx`, and `bnsh` expose load/save helpers for embedded asset pools — including `bfres::export_single_model_with_session` (one parse reused across many exports), `bfres::merge_model_files`, and `bntx::build_single_texture_bntx_public`.
+
+## What's new in 1.1.5
+
+Files from the later versions of the format load and save: Breath of the Wild (version 20),
+Super Mario Odyssey, 3D World + Bowser's Fury and Link's Awakening (22), Tears of the Kingdom
+(51) and Super Mario Bros. Wonder (52), each emitter byte for byte. New fields:
+`ShaderInfo::nested` (the 51+ shader chain, written back as read), `EmitterSet::extra` (the 40+
+count flag), `EmitterData::pass_value`, the version 52 animation channels
+(`EmitterStatic::loop_rate_extra`, `loop_random_extra`; `ParticleData::loop_extra`,
+`loop_random_extra`, `loop_rate_extra`) and `ParticleData::loop_rate_padding` (50+). Struct
+literals of those types need the new fields.
 
 ## What's new in 1.1.4
 

@@ -2,7 +2,33 @@
 
 Rust library and CLI for loading and saving Nintendo Switch VFX effect files (`.eff`, `.ptcl`). Decompiles `.eff` archives into editable JSON/text assets and re-encodes them with byte-for-byte parity against the reference C# exporter.
 
-**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.4`**
+**Crates.io:** [`effect_library`](https://crates.io/crates/effect_library) **`1.1.5`**
+
+## What's new in 1.1.5
+
+Files from the later versions of the format now load and save. Every particle file of Breath of
+the Wild (version 20), Super Mario Odyssey, Super Mario 3D World + Bowser's Fury and Link's
+Awakening (22), Tears of the Kingdom (51) and Super Mario Bros. Wonder (52) loads, and each of
+their 63,874 emitters writes back byte for byte.
+
+- **Nested shader sections (51 and later).** `GRSN` holds a chain of graphics and compute
+  shader containers with their reflection data. They load into `binary_data` and
+  `compute_binary` as before, and `ShaderInfo::nested` keeps the section so it is written back
+  as the file held it.
+- **Emitter set names (40 and later)** are 96 bytes long, and the word holding the emitter
+  count carries a flag in its high half. Both are kept, in `EmitterSet::extra`.
+- **The pass name (above 40)** is 48 bytes, followed by a value (`EmitterData::pass_value`)
+  that used to be dropped.
+- **Version 52** adds four animation channels: `EmitterStatic::loop_rate_extra` and
+  `loop_random_extra`, and `ParticleData::loop_extra`, `loop_random_extra` and
+  `loop_rate_extra`.
+- **From version 50**, the two bytes after the short loop rates are the particle block's
+  alignment (`ParticleData::loop_rate_padding`), so the combiner that follows starts eight-byte
+  aligned. Files write the same bytes as before.
+
+Code that builds `ShaderInfo`, `EmitterSet`, `EmitterStatic` or `ParticleData` with struct
+literals needs the new fields: `nested: None`, `extra: Default::default()`, and zeroes for the
+rest.
 
 ## What's new in 1.1.4
 
@@ -74,7 +100,7 @@ Add a dependency from [crates.io](https://crates.io/crates/effect_library):
 
 ```toml
 [dependencies]
-effect_library = "1.1.4"
+effect_library = "1.1.5"
 ```
 
 Or use a path/git checkout when working on this repo:
