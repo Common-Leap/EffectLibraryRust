@@ -6,25 +6,23 @@ Rust library and CLI for loading and saving Nintendo Switch VFX effect files (`.
 
 ## What's new in 1.1.5
 
-Files from the later versions of the format now load and save. Every particle file of Breath of
-the Wild (version 20), Super Mario Odyssey, Super Mario 3D World + Bowser's Fury and Link's
-Awakening (22), Tears of the Kingdom (51) and Super Mario Bros. Wonder (52) loads, and each of
-their 63,874 emitters writes back byte for byte.
+Files from later versions of the format load and save. That covers every particle file of Breath
+of the Wild (version 20), Super Mario Odyssey, Super Mario 3D World + Bowser's Fury and Link's
+Awakening (22), Tears of the Kingdom (51) and Super Mario Bros. Wonder (52). All 63,874 of their
+emitters write back byte for byte.
 
-- **Nested shader sections (51 and later).** `GRSN` holds a chain of graphics and compute
-  shader containers with their reflection data. They load into `binary_data` and
-  `compute_binary` as before, and `ShaderInfo::nested` keeps the section so it is written back
-  as the file held it.
-- **Emitter set names (40 and later)** are 96 bytes long, and the word holding the emitter
-  count carries a flag in its high half. Both are kept, in `EmitterSet::extra`.
-- **The pass name (above 40)** is 48 bytes, followed by a value (`EmitterData::pass_value`)
-  that used to be dropped.
-- **Version 52** adds four animation channels: `EmitterStatic::loop_rate_extra` and
-  `loop_random_extra`, and `ParticleData::loop_extra`, `loop_random_extra` and
-  `loop_rate_extra`.
-- **From version 50**, the two bytes after the short loop rates are the particle block's
-  alignment (`ParticleData::loop_rate_padding`), so the combiner that follows starts eight-byte
-  aligned. Files write the same bytes as before.
+- From version 40, emitter set names are 96 bytes long, and the word that holds the emitter count
+  also carries a flag in its high half. `EmitterSet::extra` keeps both.
+- Above version 40, the pass name is 48 bytes and is followed by a value, now read into
+  `EmitterData::pass_value`.
+- From version 50, the two bytes after the short loop rates align the particle block
+  (`ParticleData::loop_rate_padding`), so the combiner after them starts on an eight-byte
+  boundary.
+- From version 51, `GRSN` holds a chain of graphics and compute shader containers with their
+  reflection data. They still load into `binary_data` and `compute_binary`, and
+  `ShaderInfo::nested` keeps the section so it writes back as read.
+- Version 52 adds four animation channels: `EmitterStatic::loop_rate_extra` and
+  `loop_random_extra`, and `ParticleData::loop_extra`, `loop_random_extra` and `loop_rate_extra`.
 
 Code that builds `ShaderInfo`, `EmitterSet`, `EmitterStatic` or `ParticleData` with struct
 literals needs the new fields: `nested: None`, `extra: Default::default()`, and zeroes for the
